@@ -7,6 +7,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeOpsConfig } from './ops-config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const docPath = resolve(here, '..', '..', 'docs', 'decisions.md');
@@ -116,6 +117,7 @@ function writePage(json) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (toDist) writeOpsConfig('dist'); // 웹 빌드: 운영 화면(/ops.html) 설정. 실패해도 던지지 않음
   try { main(); } catch (e) {
     console.error('board-decisions: ' + e.message);
     process.exit(toDist ? 0 : 1);

@@ -14,6 +14,8 @@ coverage/
 mobile/android/
 mobile/modules/*/android/build/
 mobile/ios/
+# 운영 화면 설정(mobile/scripts/ops-config.mjs) — 로컬에서 만든 것은 커밋 안 함. mobile/.gitignore에 두면 앱 지문이 바뀜
+mobile/public/ops-config.json
 .kotlin/
 
 # 비밀 값 — 예시 파일(.env.example)만 올림

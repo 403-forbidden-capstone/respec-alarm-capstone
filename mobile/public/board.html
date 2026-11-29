@@ -36,6 +36,7 @@ h3{font-size:13px;font-weight:600;margin:16px 0 6px;color:var(--ink)}
 .tabs{display:flex;gap:2px;height:46px;padding:0 12px;align-items:center;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:46px;z-index:5}
 .tabs button{border:0;background:none;padding:6px 12px;border-radius:6px;color:var(--sub);font-size:14px}
 .tabs button.on{background:var(--bg);color:var(--ink);font-weight:600}
+.tabs a{padding:6px 12px;border-radius:6px;color:var(--sub);font-size:14px;text-decoration:none}.tabs a:hover{background:var(--bg)}
 /* 틀 */
 .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:calc(100vh - var(--hdr))}
 .main{padding:16px 20px;min-width:0}
@@ -714,7 +715,7 @@ function render() {
   ].join(' · ');
   const R = { checks: rChecks, links: rLinks, todo: rTodo, env: rEnv };
   if (!R[tab]) tab = 'checks';
-  document.getElementById('tabs').innerHTML = TABDEF.map(([id, name]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="${tab === id ? 'on' : ''}">${name}</button>`).join('');
+  document.getElementById('tabs').innerHTML = TABDEF.map(([id, name]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="${tab === id ? 'on' : ''}">${name}</button>`).join('') + '<a role="tab" aria-selected="false" href="ops.html" title="서버 응답 시간 · 모델 · 외부 API · 용량 (로그인한 팀 계정)">운영</a>';
   document.getElementById('main').innerHTML = R[tab]();
   const sm = document.getElementById('syncMeta');
   const when = (x) => new Date(ms(x)).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
