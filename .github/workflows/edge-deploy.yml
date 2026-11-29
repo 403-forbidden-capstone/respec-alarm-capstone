@@ -2,10 +2,12 @@ name: 서버 함수 배포
 
 # 서버 함수(Edge Functions)는 서버(AWS)가 멈추면 자동으로 넘어가는 비상용이라 늘 main과 같아야 해서, main에 들어온 것을 이 워크플로가 배포합니다.
 #   main push   바뀐 함수 + 바뀐 _shared 파일을 불러오는 함수 + config.toml에서 칸이 바뀐 함수 (가릴 수 없으면 전부)
-#               비교 기준 = 마지막으로 성공한 이 워크플로의 커밋 → 실패했거나 밀려서 취소된 실행의 몫은 다음 실행이 같이 배포
-#               성공한 실행이 아직 없으면 전부
+#               범위 = 마지막으로 성공한 실행의 커밋 다음부터. 그 사이에 한 번이라도 바뀐 것(되돌린 것 포함)을 배포
+#               → 실패했거나 밀려서 취소된 실행의 몫은 다음 실행이 같이 배포. 성공한 실행이 아직 없으면 전부
 #   손으로      Actions → 서버 함수 배포 → Run workflow (main) → 전부 배포
-#   마이그레이션이 같이 바뀌었으면 "DB 검사 · 적용"이 성공한 뒤에 배포 (새 열을 읽는 코드가 먼저 나가면 500)
+#               전부 배포가 실패 · 취소로 끝나면 다음 push 실행이 전부 배포
+#   최신 마이그레이션이 "DB 검사 · 적용"으로 들어간 뒤에만 배포 (새 열을 읽는 코드가 먼저 나가면 500)
+#   마이그레이션만 바뀐 push에도 돎 — DB 적용이 실패해 밀린 함수를 고친 마이그레이션 뒤에 이어서 배포하려고
 #   verify_jwt는 config.toml의 [functions.<이름>]이 정함. 칸이 없는 함수는 운영에 있는 설정이 그대로 남음
 #   늘 최신 main을 배포함 (옛 실행을 다시 돌려도 옛 코드로 안 돌아감). 함수를 지워도 운영에서는 안 지움
 #   실패하면 워크플로 실패(메일). 비밀값 SUPABASE_ACCESS_TOKEN 하나 (DB 적용과 같은 것, supabase/README.md)
@@ -17,6 +19,7 @@ on:
     paths:
       - 'supabase/functions/**'
       - 'supabase/config.toml'
+      - 'supabase/migrations/**'
       - '!supabase/functions/**/*.test.ts'
       - '!supabase/functions/**/*.md'
       - '!supabase/functions/.env.example'
@@ -26,9 +29,9 @@ permissions:
   contents: read
   actions: read
 
-# 한 번에 하나, 배포 중에는 끊지 않음
+# 한 번에 하나, 배포 중에는 끊지 않음 (브랜치를 나눠야 main 아닌 곳에서 누른 실행이 대기 중인 main 실행을 밀어내지 않음)
 concurrency:
-  group: edge-deploy
+  group: edge-deploy-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -67,9 +70,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/edge-deploy.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+          # 최신 것부터. 마지막 성공보다 뒤에 못 끝낸 전부 배포(손 실행)가 있는지도 봄
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/edge-deploy.yml/runs?branch=main&per_page=100" --jq '.workflow_runs[] | "\(.head_sha) \(.event) \(.conclusion)"')
+          base=""
+          unfinished=""
+          while read -r sha event conclusion; do
+            if [ "$conclusion" = success ]; then base=$sha; break; fi
+            # 도는 중인 실행(이번 것 포함)은 conclusion이 null
+            if [ "$event" = workflow_dispatch ] && [ "$conclusion" != null ]; then unfinished=1; fi
+          done <<< "$runs"
           echo "마지막으로 성공한 배포: ${base:-없음}"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -n "$unfinished" ]; then
+            if [ -n "$unfinished" ]; then echo "끝내지 못한 전부 배포가 있어 전부 배포"; fi
             names=$(node .github/scripts/edge-deploy-targets.js --all)
           else
             names=$(node .github/scripts/edge-deploy-targets.js --since "$base")
@@ -85,12 +97,10 @@ jobs:
           BASE: ${{ steps.pick.outputs.base }}
         run: |
           set -euo pipefail
-          # 지난 배포 뒤로 마이그레이션이 그대로면 기다릴 것 없음
-          if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- supabase/migrations; then
-            echo "새 마이그레이션 없음"
-            exit 0
-          fi
           migration=$(git log -1 --format=%H -- supabase/migrations)
+          # 지난 배포 뒤로 마이그레이션이 바뀌었는지 (모르면 바뀐 것으로)
+          fresh=1
+          if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- supabase/migrations; then fresh=""; fi
           # 15초씩 최대 10분. 마이그레이션 커밋을 담은 DB 실행이 하나라도 성공하면 적용된 것
           for _ in $(seq 1 40); do
             git fetch --quiet origin main
@@ -107,6 +117,8 @@ jobs:
               *completed/failure* | *completed/timed_out* | *completed/startup_failure*)
                 echo "::error::DB 적용이 실패해서 서버 함수를 배포하지 않았어요. DB 검사 · 적용을 고쳐 성공시킨 뒤 이 실행을 다시 돌려요"
                 exit 1 ;;
+              "")
+                if [ -z "$fresh" ]; then echo "새 마이그레이션 없음 (DB 실행 기록이 남아 있지 않음)"; exit 0; fi ;;
             esac
             echo "DB 적용을 기다리는 중 (${states:- 아직 실행 없음})"
             sleep 15

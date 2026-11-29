@@ -473,11 +473,11 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "supabase/functions/*
 
 서버 함수는 서버(AWS)가 멈추면 자동으로 넘어가는 비상용이라 늘 main과 같아야 함. `.github/workflows/edge-deploy.yml`(`서버 함수 배포`)이 `SUPABASE_ACCESS_TOKEN`(위 "처음 한 번")으로 배포함.
 
-- main push에서 `functions/`(시험 · md 제외)나 `config.toml`이 바뀌면: 바뀐 함수 + 바뀐 `_shared/` 파일을 불러오는 함수 + `config.toml`에서 칸이 바뀐 함수만. 가릴 수 없으면 전부
-- 비교 기준은 마지막으로 성공한 실행의 커밋 — 실패했거나 밀려서 취소된 실행의 몫은 다음 실행이 같이 배포함. 성공한 실행이 아직 없으면 전부
-- 마이그레이션이 같이 들어오면 `DB 검사 · 적용`이 성공한 뒤에 배포함. 함수가 **먼저** 나가야 하는 변경은 PR을 나눠 함수부터 머지
-- 전부 다시: Actions → `서버 함수 배포` → Run workflow(main)
-- 실패하면 워크플로가 실패함(메일). 고친 뒤 Re-run (늘 최신 main을 배포)
+- main push에서 `functions/`(시험 · md 제외) · `config.toml` · `migrations/`가 바뀌면 돎. 배포하는 것은 바뀐 함수 + 바뀐 `_shared/` 파일을 불러오는 함수 + `config.toml`에서 칸이 바뀐 함수만. 가릴 수 없으면 전부
+- 범위는 마지막으로 성공한 실행의 커밋 다음부터이고, 그 사이에 한 번이라도 바뀐 것은 되돌렸어도 다시 배포함 — 실패했거나 밀려서 취소된 실행의 몫은 다음 실행이 같이 배포함. 성공한 실행이 아직 없으면 전부
+- 최신 마이그레이션이 `DB 검사 · 적용`으로 들어간 뒤에만 배포함. 함수가 **먼저** 나가야 하는 변경은 PR을 나눠, 함수 PR의 `서버 함수 배포`가 성공한 것을 본 뒤에 DB PR을 머지
+- 전부 다시: Actions → `서버 함수 배포` → Run workflow(main). 실패 · 취소로 끝나면 다음 push 실행이 전부 배포함
+- 실패하면 워크플로가 실패함(메일). 고친 뒤 Re-run (늘 최신 main을 배포). 실패 원인을 코드 · 마이그레이션 PR로 고치면 그 머지의 실행이 이어서 배포함
 - 함수 폴더를 지워도 운영에서는 안 지워짐 (대시보드나 `functions delete`)
 - 어떤 함수가 배포될지 미리 보기(배포 안 함): `node .github/scripts/edge-deploy-targets.js --since <커밋>`
 - 비밀값(`secrets set`)은 자동이 아님 — 새 비밀값이 필요한 변경은 머지 **전에** 넣음
@@ -507,7 +507,7 @@ npx supabase@2.119.0 functions deploy timetable-extract --project-ref gomrhctwjv
 ```
 
 - `verify_jwt`는 `config.toml`의 `[functions.<이름>]`이 정함 (`wake-check` · `alarm-roll` · `suggestion-generate`와 기기 키로 부르는 `alarm-briefing-device` · `alarm-events-device` · `group-status-device`만 끔). 배포 때 따라감
-- `_shared/`는 함수 폴더 밖이어도 상대 import라 같이 묶임. 공용 파일을 고치면 쓰는 함수를 다시 배포해야 함 (자동 배포가 import를 따라 고름 — 실행 중에 파일을 읽는 코드를 넣으면 늘 전부 배포)
+- `_shared/`는 함수 폴더 밖이어도 상대 import라 같이 묶임. 공용 파일을 고치면 쓰는 함수를 다시 배포해야 함 (자동 배포가 상대 경로 import를 따라 고름 — 실행 중에 파일을 읽는 코드, import map · `deno.json`을 넣으면 함수 파일이 바뀔 때마다 전부 배포)
 - 배치 키(Vault `project_url` · `service_role_key`)를 만든 뒤 `wake-check`를 배포하면 5분마다 돔. 배포 전에는 404가 나도 정상 ("배치"). `alarm-roll`도 같지만 **앱 맞추기(3b) 머지 뒤에 배포**함
 
 ### 확인 못 한 것 (이 PC에 Deno · Docker · 카카오 키가 없음)

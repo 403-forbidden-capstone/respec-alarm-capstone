@@ -6,6 +6,7 @@
 //   node .github/scripts/edge-deploy-targets.js --all            전부
 //
 // 규칙: 바뀐 파일을 불러오는(import를 따라감) 함수 + config.toml에서 [functions.<이름>] 칸이 바뀐 함수.
+// "바뀐"은 그 사이 커밋에서 한 번이라도 건드린 것 — 올라갔다가 되돌린 코드가 운영에 남지 않게, 처음과 끝만 비교하지 않음.
 // 시험(*.test.ts) · md · .env.example은 안 봄. 가릴 수 없으면 전부.
 
 const fs = require('node:fs');
@@ -16,8 +17,11 @@ const FUNCTIONS = 'supabase/functions';
 const CONFIG = 'supabase/config.toml';
 const IGNORE = [/\.test\.ts$/, /\.md$/, /\/\.env\.example$/];
 // import가 아닌 길로 파일을 읽으면 어느 함수가 쓰는지 따라갈 수 없음
-const OPAQUE = /import\.meta\.url|Deno\.(readTextFile|readFile|open)\b|\bimport\(\s*(?!['"])/;
+const OPAQUE = /import\.meta\.(url|dirname|filename)|Deno\.(readTextFile|readFile|open)(Sync)?\b|\breadFileSync\b|\bimport\(\s*(?![\s'"])/;
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
+// 별칭 import(import map)나 다른 시작 파일 · 같이 올리는 파일을 쓰면 위 방식으로 못 따라감
+const IMPORT_MAPS = ['deno.json', 'deno.jsonc', 'import_map.json'];
+const CONFIG_KEYS = /^(import_map|entrypoint|static_files)\s*=/m;
 
 const git = (root, args) =>
   execFileSync('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -69,22 +73,39 @@ function functionBlocks(toml) {
   return blocks;
 }
 
-// since 다음부터 HEAD까지 바뀐 것을 보고 배포할 함수를 고름 → { names, why }
+// 별칭 import 설정이 있으면 그 까닭 (없으면 빈 배열)
+function aliasSettings(root, names, blocks) {
+  const found = [];
+  for (const dir of [FUNCTIONS, ...names.map((name) => `${FUNCTIONS}/${name}`)]) {
+    for (const file of IMPORT_MAPS) {
+      if (fs.existsSync(path.join(root, dir, file))) found.push(`${dir}/${file}이 있음`);
+    }
+  }
+  for (const [name, block] of blocks) {
+    if (CONFIG_KEYS.test(block)) found.push(`${CONFIG}의 [functions.${name}]에 import_map · entrypoint · static_files가 있음`);
+  }
+  return found;
+}
+
+// since 다음부터 HEAD까지의 커밋을 보고 배포할 함수를 고름 → { names, why }
 function pickTargets(root, since) {
   const all = listFunctions(root);
   const everything = (reason) => ({ names: all, why: [`전부 배포: ${reason}`] });
+  const lines = (args) => git(root, args).split('\n').filter(Boolean);
 
   if (!since) return everything('비교할 지난 배포가 없음');
-  let diff;
+  let touched;
   try {
-    diff = git(root, ['diff', '--name-only', '--no-renames', since, 'HEAD', '--', FUNCTIONS, CONFIG]);
+    git(root, ['merge-base', '--is-ancestor', since, 'HEAD']);
+    touched = lines(['log', '--diff-merges=first-parent', '--no-renames', '--name-only', '--format=', `${since}..HEAD`, '--', FUNCTIONS, CONFIG]);
   } catch {
-    return everything(`${since} 커밋과 비교할 수 없음`);
+    return everything(`${since} 커밋이 지금 main의 앞 커밋이 아니어서 비교할 수 없음`);
   }
-  const changed = diff.split('\n').filter((f) => f && !IGNORE.some((p) => p.test(f)));
+  const changed = [...new Set(touched)].filter((f) => !IGNORE.some((p) => p.test(f)));
 
+  const configNow = functionBlocks(fs.readFileSync(path.join(root, CONFIG), 'utf8'));
   const graphs = new Map(all.map((name) => [name, importsOf(root, name)]));
-  const unknown = [...new Set([...graphs.values()].flatMap((g) => g.unknown))];
+  const unknown = [...new Set([...aliasSettings(root, all, configNow), ...[...graphs.values()].flatMap((g) => g.unknown)])];
   const picked = new Map(); // 이름 → 까닭
   const why = [];
 
@@ -102,15 +123,19 @@ function pickTargets(root, since) {
   }
 
   if (changed.includes(CONFIG)) {
+    const blocksAt = (rev) => functionBlocks(git(root, ['show', `${rev}:${CONFIG}`]));
     let before;
+    let versions;
     try {
-      before = functionBlocks(git(root, ['show', `${since}:${CONFIG}`]));
+      before = blocksAt(since);
+      versions = lines(['log', '--format=%H', `${since}..HEAD`, '--', CONFIG]).map(blocksAt);
     } catch {
-      return everything(`${since}의 ${CONFIG}를 읽을 수 없음`);
+      return everything(`${since} 뒤의 ${CONFIG}를 읽을 수 없음`);
     }
-    const after = functionBlocks(fs.readFileSync(path.join(root, CONFIG), 'utf8'));
     for (const name of all) {
-      if (before.get(name) !== after.get(name) && !picked.has(name)) picked.set(name, `${CONFIG}의 [functions.${name}]`);
+      if (!picked.has(name) && versions.some((v) => v.get(name) !== before.get(name))) {
+        picked.set(name, `${CONFIG}의 [functions.${name}]`);
+      }
     }
   }
 
