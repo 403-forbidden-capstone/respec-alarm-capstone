@@ -68,6 +68,7 @@ td.bad,.num.bad{color:var(--red);font-weight:700;background:var(--red-bg)}
 .bar i{display:block;height:100%;background:var(--teal)}
 .bar.bad i{background:var(--red)}
 .note{font-size:12px;color:var(--mute);margin-top:8px}
+.note.bad{color:var(--red);margin:0 0 6px}
 @media (max-width:980px){.grid{grid-template-columns:minmax(0,1fr)}.layers{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:560px){main{padding:12px 16px}.top h1{font-size:14px}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.stat{min-width:0;padding:6px 8px}.stat b{font-size:17px}.card{padding:12px}}
 </style>
@@ -143,10 +144,12 @@ function aliveCard(d, seen) {
   const a = d.alive || {};
   const sched = a.scheduler, api = a.probe_api, ml = a.probe_ml, db = a.db, host = a.host_timer;
   const outsideOk = seen.ok ? seen.ms <= LIMIT.outsideMs : false;
-  // 켜진 지 3분이 지났는데 스케줄러 보고가 한 번도 없으면 끊긴 것
-  const never = !sched && d.server?.uptime_s > LIMIT.heartbeat ? false : null;
-  const inside = [sched ? sched.ok : never, api ? api.ok : null, ml ? ml.ok : null, host ? host.ok : null].filter((x) => x !== null);
-  const insideOk = inside.length ? inside.every(Boolean) : null;
+  // 켜진 지 3분이 지났는데 보고가 한 번도 없으면: 스케줄러는 끊김, 호스트 타이머는 없음(설치 · 실행 확인 필요)
+  const settled = d.server?.uptime_s > LIMIT.heartbeat;
+  const never = !sched && settled ? false : null;
+  const noTimer = !host && settled;
+  const broken = [sched ? sched.ok : never, api?.ok, ml?.ok, host?.ok].includes(false);
+  const insideOk = broken || noTimer ? false : sched && host ? true : null; // 타이머 보고가 없으면 "정상"이 아님
   const old = !seen.ok;
   const jobs = d.jobs || [];
   const beatBad = (j) => j.alive_age_s == null || j.alive_age_s > LIMIT.heartbeat;
@@ -164,7 +167,7 @@ function aliveCard(d, seen) {
       kv('스케줄러 보고', sched ? ago(sched.age_s) : '아직 없음', sched ? !sched.ok : never === false)
       + kv('스케줄러 → api', probe(api) || '–', api && !api.ok)
       + kv('스케줄러 → 예측 서버', probe(ml) || (sched ? '설정 안 됨' : '–'), ml && !ml.ok)
-      + kv('호스트 타이머', host ? ago(host.age_s) : '설치 안 됨', host && !host.ok), ['정상', '끊김'], old)}
+      + kv('호스트 타이머', host ? ago(host.age_s) : noTimer ? '보고 없음 — 설치 확인' : '아직 없음', host ? !host.ok : noTimer), ['정상', broken ? '끊김' : '타이머 없음'], old)}
     ${layer('DB 하트비트', dbOk,
       jobs.map((j) => kv(`${esc(JOB[j.name] || j.name)} · ${esc(j.mode || 'edge')}`,
         `<span class="${beatBad(j) ? 'bad' : ''}">${ago(j.alive_age_s)}</span>${j.mode === 'server' ? ` · 성공 <span class="${successBad(j) ? 'bad' : ''}">${ago(j.success_age_s)}</span>` : ''}`)).join('')
@@ -190,6 +193,13 @@ function routeCard(d) {
     ${rows ? table('<th>주소</th><th>5분</th><th>p50</th><th>p95</th><th>1시간</th><th>p50</th><th>p95</th><th>4xx</th><th>5xx</th>', rows) : '<div class="note">최근 1시간 요청 없음</div>'}</section>`;
 }
 
+// 외부 호출 · 예측 수에는 스케줄러가 마지막으로 보낸 몫이 섞임 — 보고가 끊겼으면 어디까지인지 말함
+function schedNote(d) {
+  const s = d.alive?.scheduler;
+  if (s?.ok) return '';
+  return `<div class="note bad">${s ? `마지막 스케줄러 보고 ${ago(s.age_s)}(${clock(s.reported_at)}) — 스케줄러가 부른 몫은 그때까지` : '스케줄러 보고 없음 — api가 부른 몫만'}</div>`;
+}
+
 function modelCard(d) {
   const up = (d.upstreams || []).find((u) => u.name === 'predict');
   const predict = (d.predict || []).map((p) => `<tr><td>${esc(PREDICT[p.kind] || p.kind)}</td><td>${num(p.h1.attempts)}</td>
@@ -197,16 +207,25 @@ function modelCard(d) {
     <td>${num(p.today.attempts)}</td>${cell(pct(p.today.fallback_rate), p.today.attempts >= LIMIT.samples && p.today.fallback_rate > LIMIT.fallback)}</tr>`).join('');
   const latency = up ? `<div class="note">예측 서버 호출 1시간 ${num(up.h1.count)}번 · p50 ${ms(up.h1.p50_ms)} · <span class="${slow(up.h1, 'p95_ms', LIMIT.upstreamP95.predict) ? 'bad' : ''}">p95 ${ms(up.h1.p95_ms)}</span> · <span class="${up.h1.count >= LIMIT.samples && up.h1.fail / up.h1.count > LIMIT.upstreamFail ? 'bad' : ''}">실패 ${num(up.h1.fail)}</span></div>` : '';
   const llm = d.llm;
+  // 집계 시각 · 일부 여부는 서버가 준 시각끼리 비교 (보는 기기의 시계와 무관)
+  const since = (t) => (t ? Math.round((Date.parse(d.generated_at) - Date.parse(t)) / 1000) : null);
+  const llmAge = since(llm?.as_of);
+  const cut = llm?.capped ? '+' : '';
+  const dayCut = llm?.capped && llm.covered_from && since(llm.covered_from) < 86400 ? '+' : '';
+  const llmNotes = [
+    llmAge > LIMIT.heartbeat && `마지막 집계 ${ago(llmAge)} — 그 뒤 호출은 안 들어감`,
+    llm?.capped && `줄이 많아 최근 것만 셈${llm.covered_from ? ` (${clock(llm.covered_from)}부터)` : ''} — 14일 값은 일부(수 뒤 +)`,
+  ].filter(Boolean).map((t) => `<div class="note bad">${t}</div>`).join('');
   const many = (s) => s && s.calls >= LIMIT.samples;
   const llmRow = (name, p, chat) => `<tr><td>${name}</td>
-    <td>${num(p.h24.calls)}</td>${cell(ms(p.h24.p95_ms), chat && many(p.h24) && p.h24.p95_ms > LIMIT.llmP95)}${cell(pct(p.h24.fail_rate), many(p.h24) && p.h24.fail_rate > LIMIT.llmFail)}
-    <td>${num(p.d14.calls)}</td><td>${ms(p.d14.p50_ms)}</td>${cell(ms(p.d14.p95_ms), chat && many(p.d14) && p.d14.p95_ms > LIMIT.llmP95)}${cell(pct(p.d14.fail_rate), many(p.d14) && p.d14.fail_rate > LIMIT.llmFail)}
+    <td>${num(p.h24.calls)}${dayCut}</td>${cell(ms(p.h24.p95_ms), chat && many(p.h24) && p.h24.p95_ms > LIMIT.llmP95)}${cell(pct(p.h24.fail_rate), many(p.h24) && p.h24.fail_rate > LIMIT.llmFail)}
+    <td>${num(p.d14.calls)}${cut}</td><td>${ms(p.d14.p50_ms)}</td>${cell(ms(p.d14.p95_ms), chat && many(p.d14) && p.d14.p95_ms > LIMIT.llmP95)}${cell(pct(p.d14.fail_rate), many(p.d14) && p.d14.fail_rate > LIMIT.llmFail)}
     <td>${num(p.d14.retried)}</td><td class="l wrap">${Object.entries(p.d14.errors || {}).map(([k, n]) => `${esc(k)} ${num(n)}`).join(' · ') || '–'}</td></tr>`;
   const llmRows = llm ? llm.points.map((p) => llmRow(`${esc(POINT[p.point] || p.point)} <span class="chip">${esc(p.point)}</span>`, p, CHAT_POINTS.includes(p.point))).join('')
     + llmRow('<b>전체</b>', llm.total, false) : '';
   return `<section class="card wide"><h2>모델 <small>예측 = 서버가 부른 것 · LLM = 운영 ai_calls(Edge 함수 포함)</small></h2>
-    <h3>준비시간 예측</h3>${table('<th>종류</th><th>1시간 시도</th><th>원래 계산으로</th><th>오늘 시도</th><th>원래 계산으로</th>', predict)}${latency}
-    <h3>LLM 지점별${llm?.as_of ? ` · 집계 ${clock(llm.as_of)}` : ''}${llm?.error ? ` · <span class="bad">ai_calls 읽기 실패(${esc(llm.error)}) — 직전 값</span>` : ''}</h3>
+    <h3>준비시간 예측</h3>${schedNote(d)}${table('<th>종류</th><th>1시간 시도</th><th>원래 계산으로</th><th>오늘 시도</th><th>원래 계산으로</th>', predict)}${latency}
+    <h3>LLM 지점별${llm?.as_of ? ` · 집계 ${clock(llm.as_of)}` : ''}${llm?.error ? ` · <span class="bad">ai_calls 읽기 실패(${esc(llm.error)}) — 직전 값</span>` : ''}</h3>${llmNotes}
     ${llm ? table('<th>지점</th><th>24시간</th><th>p95</th><th>실패</th><th>14일</th><th>p50</th><th>p95</th><th>실패</th><th>재시도</th><th class="l">오류(14일)</th>', llmRows) : '<div class="note">스케줄러 보고를 기다리는 중</div>'}</section>`;
 }
 
@@ -221,7 +240,7 @@ function upstreamCard(d) {
       <td>${many_(w)}</td><td>${ms(w.p50_ms)}</td>${cell(ms(w.p95_ms), slow(w, 'p95_ms', p95Limit))}${cell(num(w.fail), w.count >= LIMIT.samples && w.fail / w.count > LIMIT.upstreamFail)}</tr>`;
   }).join('');
   return `<section class="card"><h2>외부 API <small>서버가 켜진 뒤의 오늘(한국 날짜)</small></h2>
-    ${table('<th>호출</th><th>오늘 / 하루 한도</th><th>오늘 실패</th><th>1시간</th><th>p50</th><th>p95</th><th>실패</th>', rows)}
+    ${schedNote(d)}${table('<th>호출</th><th>오늘 / 하루 한도</th><th>오늘 실패</th><th>1시간</th><th>p50</th><th>p95</th><th>실패</th>', rows)}
     <div class="note">카카오 한도는 Edge 함수와 같이 씀 — 여기는 서버를 거친 몫만. 배포 · 재시작하면 오늘 수가 0부터 · 전체는 카카오 콘솔</div></section>`;
 }
 
