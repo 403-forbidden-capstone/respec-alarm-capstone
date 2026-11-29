@@ -24,5 +24,10 @@ select key, value, updated_at from public.server_settings order by key;
 -- 허용 계정을 비움
 --   update public.server_settings set value = '' where key = 'prepare_ml_allowed_user_ids';
 
+-- 서버 AI 프롬프트 판 (ai_prompt_active) — 바꾸는 문장은 서버 레포에서 만듦:
+--   cd api && uv run python ../dev/prompt_pin.py --main-repo <본 레포> --point T1 --name T1.v1.8
+-- 전부 서버 이미지에 든 판으로 되돌리기
+--   update public.server_settings set value = '' where key = 'ai_prompt_active';
+
 -- 원복 (이 표를 없앰 — 서버가 표를 못 읽으면 꺼짐으로 동작해야 함. 서버 코드가 이 표를 읽기 시작한 뒤에는 쓰지 않음)
 --   drop table public.server_settings;
