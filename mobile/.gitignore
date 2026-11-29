@@ -4,9 +4,6 @@
 expo-env.d.ts
 # @end expo-cli
 
-# 운영 화면 설정 — 빌드가 만듦 (scripts/ops-config.mjs). 로컬에서 public/에 만들었으면 커밋 안 함
-/public/ops-config.json
-
 # 네이티브 폴더 — npx expo prebuild가 매번 새로 만듦 (EAS 빌드 서버에서도 prebuild 뒤에 생김, fingerprint에 안 세려고 무시)
 /android
 /ios

@@ -129,6 +129,7 @@ const cell = (text, bad, cls = '') => `<td class="${cls} ${bad ? 'bad' : ''}">${
 const chip = (ok, good = '정상', bad = '이상') => (ok == null ? '<span class="chip">자료 없음</span>' : ok ? `<span class="chip ok">${good}</span>` : `<span class="chip bad">${bad}</span>`);
 const kv = (k, v, bad) => `<div class="kv"><span>${k}</span><span class="${bad ? 'bad' : ''}">${v}</span></div>`;
 const table = (head, rows) => `<div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+const many_ = (w) => num(w.count) + (w.capped ? '+' : ''); // + = 표본 상한을 넘어 실제 수는 더 많음
 const slow = (w, key, limit) => w && w.count >= LIMIT.samples && w[key] != null && w[key] > limit;
 const bar = (ratio, bad) => `<div class="bar ${bad ? 'bad' : ''}"><i style="width:${Math.min(100, Math.max(0, (ratio || 0) * 100))}%"></i></div>`;
 
@@ -156,11 +157,11 @@ function aliveCard(d, seen) {
   const modes = {}; for (const s of switches) modes[s.mode] = (modes[s.mode] || 0) + 1;
   return `<section class="card wide"><h2>살아 있음 <small>세 겹 — 바깥 · 서버 안 1분 · DB 하트비트</small></h2><div class="layers">
     ${layer('바깥 (이 화면)', outsideOk,
-      kv('/ops/summary', seen.ok ? `답함 · ${ms(seen.ms)}` : '응답 없음', !seen.ok || seen.ms > LIMIT.outsideMs)
+      kv('/ops/summary', seen.ok ? `답함 · ${ms(seen.ms)}` : seen.label || '응답 없음', !seen.ok || seen.ms > LIMIT.outsideMs)
       + kv('서버 버전', esc(d.server?.version || '–')) + kv('api 켜진 지', age(d.server?.uptime_s))
-      + kv('하루 기록', `<a href="${STATUS_URL}" target="_blank" rel="noopener">status/</a> · UptimeRobot 5분`), ['정상', seen.ok ? '느림' : '응답 없음'])}
+      + kv('하루 기록', `<a href="${STATUS_URL}" target="_blank" rel="noopener">status/</a> · UptimeRobot 5분`), ['정상', seen.ok ? '느림' : seen.label ? '못 읽음' : '응답 없음'])}
     ${layer('서버 안 (1분)', insideOk,
-      kv('스케줄러 보고', sched ? ago(sched.age_s) : '아직 없음', sched && !sched.ok)
+      kv('스케줄러 보고', sched ? ago(sched.age_s) : '아직 없음', sched ? !sched.ok : never === false)
       + kv('스케줄러 → api', probe(api) || '–', api && !api.ok)
       + kv('스케줄러 → 예측 서버', probe(ml) || (sched ? '설정 안 됨' : '–'), ml && !ml.ok)
       + kv('호스트 타이머', host ? ago(host.age_s) : '설치 안 됨', host && !host.ok), ['정상', '끊김'], old)}
@@ -178,13 +179,13 @@ function routeCard(d) {
   const stat = (label, value, bad) => `<div class="stat ${bad ? 'bad' : ''}"><b>${value}</b><span>${label}</span></div>`;
   const m5 = t.m5 || {}, h1 = t.h1 || {};
   const rows = (d.routes || []).filter((r) => r.h1.count > 0).map((r) => `<tr><td>${esc(r.path)}</td>
-    <td>${num(r.m5.count)}</td>${cell(ms(r.m5.p50_ms), slow(r.m5, 'p50_ms', LIMIT.routeP50))}${cell(ms(r.m5.p95_ms), slow(r.m5, 'p95_ms', LIMIT.routeP95))}
-    <td>${num(r.h1.count)}</td>${cell(ms(r.h1.p50_ms), slow(r.h1, 'p50_ms', LIMIT.routeP50))}${cell(ms(r.h1.p95_ms), slow(r.h1, 'p95_ms', LIMIT.routeP95))}
+    <td>${many_(r.m5)}</td>${cell(ms(r.m5.p50_ms), slow(r.m5, 'p50_ms', LIMIT.routeP50))}${cell(ms(r.m5.p95_ms), slow(r.m5, 'p95_ms', LIMIT.routeP95))}
+    <td>${many_(r.h1)}</td>${cell(ms(r.h1.p50_ms), slow(r.h1, 'p50_ms', LIMIT.routeP50))}${cell(ms(r.h1.p95_ms), slow(r.h1, 'p95_ms', LIMIT.routeP95))}
     <td>${num(r.h1.c4xx)}</td>${cell(num(r.h1.c5xx), r.h1.c5xx > 0)}</tr>`).join('');
   return `<section class="card wide"><h2>서버 응답 시간 <small>합계는 함수(/fn) · /me — 상태 확인 주소는 뺌</small></h2>
     <div class="stats">
-      ${stat('5분 p50', ms(m5.p50_ms), slow(m5, 'p50_ms', LIMIT.routeP50))}${stat('5분 p95', ms(m5.p95_ms), slow(m5, 'p95_ms', LIMIT.routeP95))}${stat('5분 요청', num(m5.count))}
-      ${stat('1시간 p50', ms(h1.p50_ms), slow(h1, 'p50_ms', LIMIT.routeP50))}${stat('1시간 p95', ms(h1.p95_ms), slow(h1, 'p95_ms', LIMIT.routeP95))}${stat('1시간 요청', num(h1.count))}${stat('1시간 5xx', num(h1.c5xx), h1.c5xx > 0)}
+      ${stat('5분 p50', ms(m5.p50_ms), slow(m5, 'p50_ms', LIMIT.routeP50))}${stat('5분 p95', ms(m5.p95_ms), slow(m5, 'p95_ms', LIMIT.routeP95))}${stat('5분 요청', many_(m5))}
+      ${stat('1시간 p50', ms(h1.p50_ms), slow(h1, 'p50_ms', LIMIT.routeP50))}${stat('1시간 p95', ms(h1.p95_ms), slow(h1, 'p95_ms', LIMIT.routeP95))}${stat('1시간 요청', many_(h1))}${stat('1시간 5xx', num(h1.c5xx), h1.c5xx > 0)}
     </div>
     ${rows ? table('<th>주소</th><th>5분</th><th>p50</th><th>p95</th><th>1시간</th><th>p50</th><th>p95</th><th>4xx</th><th>5xx</th>', rows) : '<div class="note">최근 1시간 요청 없음</div>'}</section>`;
 }
@@ -194,18 +195,18 @@ function modelCard(d) {
   const predict = (d.predict || []).map((p) => `<tr><td>${esc(PREDICT[p.kind] || p.kind)}</td><td>${num(p.h1.attempts)}</td>
     ${cell(pct(p.h1.fallback_rate), p.h1.attempts >= LIMIT.samples && p.h1.fallback_rate > LIMIT.fallback)}
     <td>${num(p.today.attempts)}</td>${cell(pct(p.today.fallback_rate), p.today.attempts >= LIMIT.samples && p.today.fallback_rate > LIMIT.fallback)}</tr>`).join('');
-  const latency = up ? `<div class="note">예측 서버 호출 1시간 ${num(up.h1.count)}번 · p50 ${ms(up.h1.p50_ms)} · <span class="${slow(up.h1, 'p95_ms', LIMIT.upstreamP95.predict) ? 'bad' : ''}">p95 ${ms(up.h1.p95_ms)}</span> · <span class="${up.h1.fail ? 'bad' : ''}">실패 ${num(up.h1.fail)}</span></div>` : '';
+  const latency = up ? `<div class="note">예측 서버 호출 1시간 ${num(up.h1.count)}번 · p50 ${ms(up.h1.p50_ms)} · <span class="${slow(up.h1, 'p95_ms', LIMIT.upstreamP95.predict) ? 'bad' : ''}">p95 ${ms(up.h1.p95_ms)}</span> · <span class="${up.h1.count >= LIMIT.samples && up.h1.fail / up.h1.count > LIMIT.upstreamFail ? 'bad' : ''}">실패 ${num(up.h1.fail)}</span></div>` : '';
   const llm = d.llm;
   const many = (s) => s && s.calls >= LIMIT.samples;
   const llmRow = (name, p, chat) => `<tr><td>${name}</td>
     <td>${num(p.h24.calls)}</td>${cell(ms(p.h24.p95_ms), chat && many(p.h24) && p.h24.p95_ms > LIMIT.llmP95)}${cell(pct(p.h24.fail_rate), many(p.h24) && p.h24.fail_rate > LIMIT.llmFail)}
     <td>${num(p.d14.calls)}</td><td>${ms(p.d14.p50_ms)}</td>${cell(ms(p.d14.p95_ms), chat && many(p.d14) && p.d14.p95_ms > LIMIT.llmP95)}${cell(pct(p.d14.fail_rate), many(p.d14) && p.d14.fail_rate > LIMIT.llmFail)}
-    <td>${num(p.d14.retried)}</td><td class="l wrap">${Object.entries(p.d14.errors || {}).map(([k, n]) => `${esc(k)} ${n}`).join(' · ') || '–'}</td></tr>`;
+    <td>${num(p.d14.retried)}</td><td class="l wrap">${Object.entries(p.d14.errors || {}).map(([k, n]) => `${esc(k)} ${num(n)}`).join(' · ') || '–'}</td></tr>`;
   const llmRows = llm ? llm.points.map((p) => llmRow(`${esc(POINT[p.point] || p.point)} <span class="chip">${esc(p.point)}</span>`, p, CHAT_POINTS.includes(p.point))).join('')
     + llmRow('<b>전체</b>', llm.total, false) : '';
   return `<section class="card wide"><h2>모델 <small>예측 = 서버가 부른 것 · LLM = 운영 ai_calls(Edge 함수 포함)</small></h2>
     <h3>준비시간 예측</h3>${table('<th>종류</th><th>1시간 시도</th><th>원래 계산으로</th><th>오늘 시도</th><th>원래 계산으로</th>', predict)}${latency}
-    <h3>LLM 지점별${llm?.error ? ` · <span class="bad">ai_calls 읽기 실패(${esc(llm.error)}) — 직전 값</span>` : ''}</h3>
+    <h3>LLM 지점별${llm?.as_of ? ` · 집계 ${clock(llm.as_of)}` : ''}${llm?.error ? ` · <span class="bad">ai_calls 읽기 실패(${esc(llm.error)}) — 직전 값</span>` : ''}</h3>
     ${llm ? table('<th>지점</th><th>24시간</th><th>p95</th><th>실패</th><th>14일</th><th>p50</th><th>p95</th><th>실패</th><th>재시도</th><th class="l">오류(14일)</th>', llmRows) : '<div class="note">스케줄러 보고를 기다리는 중</div>'}</section>`;
 }
 
@@ -217,7 +218,7 @@ function upstreamCard(d) {
     const p95Limit = LIMIT.upstreamP95[k] || (k.startsWith('kakao') ? LIMIT.upstreamP95.kakao : Infinity);
     const quota = u.daily_limit ? `${num(u.today.calls)} / ${num(u.daily_limit)}${bar(ratio, ratio > LIMIT.quota)}` : num(u.today.calls);
     return `<tr><td>${esc(label)}</td>${cell(quota, ratio != null && ratio > LIMIT.quota)}${cell(num(u.today.fail), u.today.limited > 0)}
-      <td>${num(w.count)}</td><td>${ms(w.p50_ms)}</td>${cell(ms(w.p95_ms), slow(w, 'p95_ms', p95Limit))}${cell(num(w.fail), w.count >= LIMIT.samples && w.fail / w.count > LIMIT.upstreamFail)}</tr>`;
+      <td>${many_(w)}</td><td>${ms(w.p50_ms)}</td>${cell(ms(w.p95_ms), slow(w, 'p95_ms', p95Limit))}${cell(num(w.fail), w.count >= LIMIT.samples && w.fail / w.count > LIMIT.upstreamFail)}</tr>`;
   }).join('');
   return `<section class="card"><h2>외부 API <small>서버가 켜진 뒤의 오늘(한국 날짜)</small></h2>
     ${table('<th>호출</th><th>오늘 / 하루 한도</th><th>오늘 실패</th><th>1시간</th><th>p50</th><th>p95</th><th>실패</th>', rows)}
@@ -235,7 +236,7 @@ function capacityCard(d) {
   const disk = c.disk, mem = c.memory;
   const diskRatio = disk && disk.used_bytes + disk.free_bytes ? disk.used_bytes / (disk.used_bytes + disk.free_bytes) : null;
   const hostRows = [
-    disk && `<tr><td>디스크</td>${cell(`${bytes(disk.used_bytes)} / ${bytes(disk.total_bytes)}${bar(diskRatio, diskRatio > LIMIT.disk)}`, diskRatio > LIMIT.disk)}${cell(pct(diskRatio), diskRatio > LIMIT.disk)}</tr>`,
+    disk && `<tr><td>디스크</td>${cell(`${bytes(disk.used_bytes)} / ${bytes(disk.used_bytes + disk.free_bytes)}${bar(diskRatio, diskRatio > LIMIT.disk)}`, diskRatio > LIMIT.disk)}${cell(pct(diskRatio), diskRatio > LIMIT.disk)}</tr>`,
     mem && `<tr><td>서버 메모리</td><td>${bytes(mem.total_bytes - mem.available_bytes)} / ${bytes(mem.total_bytes)}${bar(1 - mem.available_bytes / mem.total_bytes)}</td><td>${pct(1 - mem.available_bytes / mem.total_bytes)}</td></tr>`,
     mem && `<tr><td>스왑</td>${cell(`${bytes(mem.swap_used_bytes)} / ${bytes(mem.swap_total_bytes)}`, mem.swap_used_bytes > LIMIT.swapBytes)}<td>${pct(mem.swap_total_bytes ? mem.swap_used_bytes / mem.swap_total_bytes : null)}</td></tr>`,
   ].filter(Boolean).join('');
@@ -246,7 +247,7 @@ function capacityCard(d) {
     ${d.alive?.host_timer?.ok ? '' : '<div class="note">호스트 타이머가 없으면 예측 서버 메모리 · 재시작 수는 안 보임</div>'}</section>`;
 }
 
-const footnote = () => `<div class="note">빨강 기준 — 응답 p50 ${LIMIT.routeP50}ms · p95 ${LIMIT.routeP95}ms, LLM 대화 p95 ${LIMIT.llmP95 / 1000}초 · 실패 ${LIMIT.llmFail * 100}%, 컨테이너 메모리 ${LIMIT.memory * 100}%, 디스크 ${LIMIT.disk * 100}%, 카카오 한도 ${LIMIT.quota * 100}%. 표본 ${LIMIT.samples}개 미만이면 판정 안 함.
+const footnote = () => `<div class="note">빨강 기준 — 응답 p50 ${LIMIT.routeP50}ms · p95 ${LIMIT.routeP95}ms, LLM 대화 p95 ${LIMIT.llmP95 / 1000}초 · 실패 ${LIMIT.llmFail * 100}%, 컨테이너 메모리 ${LIMIT.memory * 100}%, 디스크 ${LIMIT.disk * 100}%, 카카오 한도 ${LIMIT.quota * 100}% · 429, 외부 API 실패 ${LIMIT.upstreamFail * 100}%, 예측 원래 계산 ${LIMIT.fallback * 100}% · p95 ${LIMIT.upstreamP95.predict}ms, 스왑 ${LIMIT.swapBytes / 1024 / 1024}MiB, 스케줄러 · 하트비트 ${LIMIT.heartbeat / 60}분. 표본 ${LIMIT.samples}개 미만이면 느림 판정 안 함.
   11/28 기준선: 함수 서버 p50 73~374ms · p95 85~448ms, LLM 대화 p95 11.5초 · 실패 10%, 컨테이너 메모리 13~17%</div>`;
 
 // ───────────────────────────────── 받기 · 그리기
@@ -271,6 +272,13 @@ function draw(seen) {
 // 로그인이 없거나 허용 계정이 아니면 보관한 값도 지움
 function forget() { last = null; LS.set('ops.last', null); draw({ ok: false }); document.getElementById('meta').textContent = ''; }
 
+// 답이 아예 없을 때: 서버는 살아 있는데 /ops 주소만 막힌 것인지 가름 (nginx 반영 전이면 사전 확인이 404라 상태 번호를 못 봄)
+async function serverUp() {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);
+  try { return (await fetch(`${config.apiBase.replace(/\/+$/, '')}/health`, { signal: abort.signal })).ok; } catch { return false; } finally { clearTimeout(timer); }
+}
+
 const lastSeen = () => (last ? `마지막 응답 ${clock(last.at)} (${ago(Math.round((Date.now() - last.at) / 1000))})` : '이 브라우저에는 이전 응답 기록 없음');
 
 function apiBaseOk(url) {
@@ -280,13 +288,14 @@ function apiBaseOk(url) {
 async function setup() {
   if (client) return true;
   try {
-    const r = await fetch('ops-config.json', { cache: 'no-store' });
+    const r = await fetch('ops-config.json', { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
     config = await r.json();
   } catch { config = null; }
-  if (!config?.supabaseUrl || !config?.supabaseKey || !apiBaseOk(config?.apiBase)) {
+  if (!config?.supabaseUrl || !config?.supabaseKey) {
     banner('설정 파일(ops-config.json)이 없음', '웹 빌드(npm run build:web)가 만듦. 로컬에서는 scripts/ops-config.mjs 머리말 참고');
     return false;
   }
+  if (!apiBaseOk(config.apiBase)) { banner('서버 주소가 https가 아님', '로그인 토큰을 보낼 수 없음 — EXPO_PUBLIC_API_BASE_URL 확인'); return false; }
   if (!window.supabase) { banner('로그인 도구(supabase-js)를 못 받음', '네트워크 · 광고 차단 확장을 확인'); return false; }
   client = window.supabase.createClient(config.supabaseUrl, config.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   return true;
@@ -297,10 +306,13 @@ async function load() {
   busy = true;
   try {
     if (!(await setup())) return;
-    const { data, error } = await client.auth.getSession();
+    const slowAuth = new Promise((done) => setTimeout(() => done({ data: null, error: new Error(`${TIMEOUT_MS / 1000}초 넘게 걸림`) }), TIMEOUT_MS));
+    const { data, error } = await Promise.race([client.auth.getSession(), slowAuth]);
     const token = data?.session?.access_token;
-    if (!token && error) { banner(`로그인 확인 실패 · ${lastSeen()}`, esc(error.message)); draw({ ok: false }); return; }
+    if (!token && error) { banner(`로그인 확인 실패 · ${lastSeen()}`, esc(error.message)); draw({ ok: false, label: '요청 못 보냄' }); return; }
     if (!token) { forget(); banner('로그인이 필요함', '<a href="/">앱에서 로그인</a>한 뒤 이 화면을 새로고침 (같은 주소의 로그인을 씀)', false); return; }
+    const user = data.session.user?.id;
+    if (last && last.user !== user) forget(); // 보관한 값은 그 계정 것만
     const started = performance.now();
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
@@ -312,7 +324,7 @@ async function load() {
     const took = Math.round(performance.now() - started);
     fetchedAt = Date.now();
     if (res?.ok && body?.schema === 1) {
-      last = { at: Date.now(), data: body };
+      last = { at: Date.now(), user, data: body };
       LS.set('ops.last', last);
       banner('');
       draw({ ok: true, ms: took });
@@ -321,17 +333,20 @@ async function load() {
     }
     document.getElementById('meta').textContent = `확인 ${clock(fetchedAt)} · 1분마다`;
     const code = body?.error?.code;
-    if (res?.status === 401) { banner('로그인이 만료됐거나 서버가 받지 않음', '<a href="/">앱에서 다시 로그인</a>한 뒤 새로고침'); draw({ ok: false }); return; }
+    const answered = res ? { ok: false, label: `HTTP ${res.status}` } : { ok: false };
+    if (res?.status === 401) { banner('로그인이 만료됐거나 서버가 받지 않음', '<a href="/">앱에서 다시 로그인</a>한 뒤 새로고침'); draw(answered); return; }
     if (res?.status === 403) {
       const id = body?.error?.details?.user_id;
       forget();
       banner('이 계정은 운영 화면 허용 목록에 없음', id ? `서버 api.env의 OPS_ALLOWED_USER_IDS에 넣을 값: <code>${esc(id)}</code>` : '', false);
       return;
     }
-    if (res?.status === 404) { banner('서버에 /ops/summary 주소가 아직 없음', '서버 반영(bootstrap.sh 다시 실행) 전이거나 옛 버전'); draw({ ok: false }); return; }
-    if (res && res.status < 500) { banner(`서버가 요청을 거절함 · HTTP ${res.status}`, esc(body?.error?.message || '')); draw({ ok: false }); return; }
-    banner(`응답 없음 · ${lastSeen()}`, res ? `HTTP ${res.status}${code ? ` · ${esc(code)}` : ''}` : `${TIMEOUT_MS / 1000}초 안에 답이 없거나 연결 실패. 아래는 마지막으로 받은 값`);
-    draw({ ok: false });
+    if (res?.status === 404) { banner('서버에 /ops/summary 주소가 아직 없음', '서버 반영(bootstrap.sh 다시 실행) 전이거나 옛 버전'); draw(answered); return; }
+    if (res?.ok) { banner('알 수 없는 응답 모양', '서버와 이 화면의 판이 다르거나 본문을 다 못 받음'); draw({ ok: false, label: '모양 다름' }); return; }
+    if (res && res.status < 500) { banner(`서버가 요청을 거절함 · HTTP ${res.status}`, esc(body?.error?.message || '')); draw(answered); return; }
+    if (!res && await serverUp()) { banner(`서버는 답하는데 /ops/summary를 못 부름 · ${lastSeen()}`, '서버 반영(bootstrap.sh 다시 실행) 전이거나 nginx 설정 문제. 서버의 /health는 답함'); draw({ ok: false, label: '주소 못 부름' }); return; }
+    banner(`응답 없음 · ${lastSeen()}`, res ? `HTTP ${res.status}${code ? ` · ${esc(code)}` : ''}` : `${TIMEOUT_MS / 1000}초 안에 답이 없거나 연결 실패${last ? '. 아래는 마지막으로 받은 값' : ''}`);
+    draw(answered);
   } finally { busy = false; }
 }
 

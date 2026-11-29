@@ -715,7 +715,7 @@ function render() {
   ].join(' · ');
   const R = { checks: rChecks, links: rLinks, todo: rTodo, env: rEnv };
   if (!R[tab]) tab = 'checks';
-  document.getElementById('tabs').innerHTML = TABDEF.map(([id, name]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="${tab === id ? 'on' : ''}">${name}</button>`).join('') + '<a href="ops.html" title="서버 응답 시간 · 모델 · 외부 API · 용량 (로그인한 팀 계정)">운영</a>';
+  document.getElementById('tabs').innerHTML = TABDEF.map(([id, name]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="${tab === id ? 'on' : ''}">${name}</button>`).join('') + '<a role="tab" aria-selected="false" href="ops.html" title="서버 응답 시간 · 모델 · 외부 API · 용량 (로그인한 팀 계정)">운영</a>';
   document.getElementById('main').innerHTML = R[tab]();
   const sm = document.getElementById('syncMeta');
   const when = (x) => new Date(ms(x)).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
