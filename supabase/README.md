@@ -1,7 +1,7 @@
 # Supabase
 
 DB 구조는 `migrations/`의 SQL 파일로만 바꾸고, 실제 프로젝트에는 Actions(`DB 검사 · 적용`)가 넣음. 터미널에서 `db push` 안 함.
-서버 함수(`functions/`)는 Actions를 안 쓰고 터미널에서 배포함 ("서버 함수" 절). 데모 시드는 `seed/` ("데모 시드" 절).
+서버 함수(`functions/`)도 main에 들어오면 Actions(`서버 함수 배포`)가 배포함 ("서버 함수" 절 · "배포"). 데모 시드는 `seed/` ("데모 시드" 절).
 
 ## DB 바꾸는 법
 
@@ -362,7 +362,7 @@ create policy wake_signal_receive on realtime.messages
 | `place-reverse` | 지도 핀 좌표 → 주소 | 앱 지도 핀 | 켬 | 카카오 로컬 |
 | `notify` | 다른 사람 폰에 푸시 (종류별 고정 문구 · 권한은 `can_send_push` · 그룹은 `plan_group_push`) | 앱 G04 · G03 · F01 · G02 | 켬 | Expo Push |
 | `account-delete` | 계정 삭제 (친구 12장): 본인만, `prepare_account_delete`(개인 약속 삭제 · 그룹 나가기 · 토큰 삭제) → `auth.admin.deleteUser`. 공동 약속은 만든 사람 칸만 비어 남음 | 앱 설정 > [계정 삭제] (두 번 확인 뒤) | 켬 | — |
-| `appointment-edit` | 일정 수정 · 삭제 (N6, D41): 한 번짜리와 반복의 **이번만 / 이후 모두** 고치기 · 지우기, 이번만 지운 회차 되돌리기, 공동 약속에서 나만 빠지기(만든 사람이 시각 · 장소를 고치면 참여자 알람도 다시 계산하고 푸시 — 친구 9장). 알람은 다시 계산해 `ring_packages` · `canceled_alarm_ids`를 `alarm-commit`과 같은 모양으로 돌려줌(앱이 `applyCommit`에 그대로). 7장 7.1.3: 앞 일정이 바뀌거나 지워지면 같은 날 다른 일정의 기상을 다시 판정. 요청 `{ action: UPDATE|DELETE|RESTORE|LEAVE, appointment_id, scope?: this|following, patch?, confirmed? }`. 이번만 고친 / 지운 회차는 `appointments.exception_kind`(EDITED / CANCELED)로 표시 — alarm-roll이 다시 안 만들고 기준 회차에서 뺌. **배포는 `20261030150000_appointment_edit.sql` 적용 뒤, `alarm-roll` 재배포도 같이** | 앱 H03 편집 시트 (4c 뒤) | 켬 | 카카오 길찾기 (장소를 바꿀 때) |
+| `appointment-edit` | 일정 수정 · 삭제 (N6, D41): 한 번짜리와 반복의 **이번만 / 이후 모두** 고치기 · 지우기, 이번만 지운 회차 되돌리기, 공동 약속에서 나만 빠지기(만든 사람이 시각 · 장소를 고치면 참여자 알람도 다시 계산하고 푸시 — 친구 9장). 알람은 다시 계산해 `ring_packages` · `canceled_alarm_ids`를 `alarm-commit`과 같은 모양으로 돌려줌(앱이 `applyCommit`에 그대로). 7장 7.1.3: 앞 일정이 바뀌거나 지워지면 같은 날 다른 일정의 기상을 다시 판정. 요청 `{ action: UPDATE|DELETE|RESTORE|LEAVE, appointment_id, scope?: this|following, patch?, confirmed? }`. 이번만 고친 / 지운 회차는 `appointments.exception_kind`(EDITED / CANCELED)로 표시 — alarm-roll이 다시 안 만들고 기준 회차에서 뺌. **배포는 `20261030150000_appointment_edit.sql` · `20261129230000_appointment_edit_apply.sql` 적용 뒤, `alarm-roll` 재배포도 같이** | 앱 H03 편집 시트 (4c 뒤) | 켬 | 카카오 길찾기 (장소를 바꿀 때) |
 | `suggestion-apply` | 알람 조정 제안 적용 · 고쳐 적용 · 무시 · 되돌리기 (지금은 준비 알람 당김만, 안건 D111 · D23 A). 그 일정의 이번 회차와 이후 회차의 당김 분(`prepare_advance_minutes`)을 바꾸고, 알람은 다시 계산하지 않고 당김 차이만큼만 옮김(준비 알람 = 차이, 기상 = 준비 전 활동을 넘는 차이) → `ring_packages`. 되돌리면 제안은 대기로. 본문 `_shared/suggest-apply.ts` |
 | `wake-check` | 기상 미확인(MISSED) 기록 | pg_cron 5분마다 (서비스 키) | 끔 (코드에서 키 비교) | — |
 | `alarm-events-device` | 폰 네이티브가 앱을 열지 않고 올리는 기록: 알림 버튼(`ACKNOWLEDGED` · `ARRIVAL_CONFIRMED`) · 기상 알람 해제(`DISMISSED`) · 자동 기상 확정(`WAKE_CONFIRMED` + 그날 `daily_records` 빈 칸 — 날짜는 폰이 보낸 `record_date`가 아니라 서버가 알람 기준일(`private.wake_day`와 같은 규칙)로 다시 계산, 정정된(`WAKE_CORRECTED`) 알람의 자동 확정은 거절). 키 주인의 알람만, 폰이 보내는 종류 · 출처 조합만 받고 나머지는 건너뜀. 요청 `{ events?, wake? }` → `{ stored, skipped, wake_recorded }`. 원탭 → `appointment_participants`는 `alarm_events` INSERT 트리거가 함 | 폰 네이티브 WorkManager (기기 키 `Bearer bdk_…`) | 끔 (코드에서 기기 키 확인) | — |
@@ -476,16 +476,27 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "supabase/functions/*
 - `deno check`는 이 PC에 Deno가 없어 못 돌림. 대신 `tsc --strict`로 `functions/**` 전체(Deno 전역 · `npm:` · `jsr:` 지정자는 임시 선언으로 대체)를 타입 검사해 통과함
 - 시험 수 (10/29 반복 다음 회차 3a-1 기준): node 시험 229개(`calc/recur.test.ts` 23 · `tz.test.ts` 4 새로 늘림) · DB 검사 111줄(`supabase/tests`, 마이그레이션 적용 11줄 포함, 반복 다음 회차 새 묶음 10항목)
 
-### 배포 (터미널, Actions 안 씀)
+### 배포 (main에 들어오면 자동)
 
-처음 한 번: `npx supabase@2.119.0 login`(또는 `SUPABASE_ACCESS_TOKEN` 환경 변수). 비밀값 먼저 (`functions/.env.example` 참고):
+서버 함수는 서버(AWS)가 멈추면 자동으로 넘어가는 비상용이라 늘 main과 같아야 함. `.github/workflows/edge-deploy.yml`(`서버 함수 배포`)이 `SUPABASE_ACCESS_TOKEN`(위 "처음 한 번")으로 배포함.
+
+- main push에서 `functions/`(시험 · md 제외) · `config.toml` · `migrations/`가 바뀌면 돎. 배포하는 것은 바뀐 함수 + 바뀐 `_shared/` 파일을 불러오는 함수 + `config.toml`에서 칸이 바뀐 함수만. 가릴 수 없으면 전부
+- 범위는 마지막으로 성공한 실행의 커밋 다음부터이고, 그 사이에 한 번이라도 바뀐 것은 되돌렸어도 다시 배포함 — 실패했거나 밀려서 취소된 실행의 몫은 다음 실행이 같이 배포함. 성공한 실행이 아직 없으면 전부
+- 최신 마이그레이션이 `DB 검사 · 적용`으로 들어간 뒤에만 배포함. 함수가 **먼저** 나가야 하는 변경은 PR을 나눠, 함수 PR의 `서버 함수 배포`가 성공한 것을 본 뒤에 DB PR을 머지
+- 전부 다시: Actions → `서버 함수 배포` → Run workflow(main). 실패 · 취소로 끝나면 다음 push 실행이 전부 배포함
+- 실패하면 워크플로가 실패함(메일). 고친 뒤 Re-run (늘 최신 main을 배포). 실패 원인을 코드 · 마이그레이션 PR로 고치면 그 머지의 실행이 이어서 배포함
+- 함수 폴더를 지워도 운영에서는 안 지워짐 (대시보드나 `functions delete`)
+- 어떤 함수가 배포될지 미리 보기(배포 안 함): `node .github/scripts/edge-deploy-targets.js --since <커밋>`
+- 비밀값(`secrets set`)은 자동이 아님 — 새 비밀값이 필요한 변경은 머지 **전에** 넣음
+
+비밀값 (`functions/.env.example` 참고, 터미널은 처음 한 번 `npx supabase@2.119.0 login` 또는 `SUPABASE_ACCESS_TOKEN` 환경 변수):
 
 ```bash
 npx supabase@2.119.0 secrets set KAKAO_REST_API_KEY=<키> --project-ref gomrhctwjvttoqifxktt
 npx supabase@2.119.0 secrets set EXPO_ACCESS_TOKEN=<토큰> --project-ref gomrhctwjvttoqifxktt   # 선택
 ```
 
-함수는 하나씩 (Docker 없이 서버에서 묶는 `--use-api`):
+급할 때 손으로 (Docker 없이 서버에서 묶는 `--use-api`). 브랜치 코드를 손으로 올리면 main과 어긋나므로 끝나면 위 "전부 다시"로 되돌림:
 
 ```bash
 npx supabase@2.119.0 functions deploy alarm-suggest --project-ref gomrhctwjvttoqifxktt --use-api
@@ -498,12 +509,12 @@ npx supabase@2.119.0 functions deploy alarm-events-device --project-ref gomrhctw
 npx supabase@2.119.0 functions deploy group-status-device --project-ref gomrhctwjvttoqifxktt --use-api   # 기상 알람 그룹 상태 안내. 20261121110000_group_wake_for_device 마이그레이션 적용 뒤에. 배포 전에는 폰이 404를 받고 개인화 음성만 읽음
 npx supabase@2.119.0 functions deploy alarm-roll    --project-ref gomrhctwjvttoqifxktt --use-api   # 앱 맞추기(3b) 머지 뒤에. appointment_edit 마이그레이션 적용 뒤에 다시 배포
 npx supabase@2.119.0 functions deploy account-delete --project-ref gomrhctwjvttoqifxktt --use-api   # friend_account_delete 마이그레이션 적용 뒤에 (그 전에는 prepare_account_delete가 없어 500)
-npx supabase@2.119.0 functions deploy appointment-edit --project-ref gomrhctwjvttoqifxktt --use-api   # appointment_edit 마이그레이션 적용 뒤에
+npx supabase@2.119.0 functions deploy appointment-edit --project-ref gomrhctwjvttoqifxktt --use-api   # appointment_edit · appointment_edit_apply 마이그레이션 적용 뒤에
 npx supabase@2.119.0 functions deploy timetable-extract --project-ref gomrhctwjvttoqifxktt --use-api   # ai_calls_point_timetable 마이그레이션 적용 뒤에 — 먼저 배포하면 호출 기록(TT)이 제약에 걸려 안 쌓이고 하루 한도가 풀림
 ```
 
 - `verify_jwt`는 `config.toml`의 `[functions.<이름>]`이 정함 (`wake-check` · `alarm-roll` · `suggestion-generate`와 기기 키로 부르는 `alarm-briefing-device` · `alarm-events-device` · `group-status-device`만 끔). 배포 때 따라감
-- `_shared/`는 함수 폴더 밖이어도 상대 import라 같이 묶임. 공용 파일을 고치면 쓰는 함수를 다시 배포해야 함
+- `_shared/`는 함수 폴더 밖이어도 상대 import라 같이 묶임. 공용 파일을 고치면 쓰는 함수를 다시 배포해야 함 (자동 배포가 상대 경로 import를 따라 고름 — 실행 중에 파일을 읽는 코드, import map · `deno.json`을 넣으면 함수 파일이 바뀔 때마다 전부 배포)
 - 배치 키(Vault `project_url` · `service_role_key`)를 만든 뒤 `wake-check`를 배포하면 5분마다 돔. 배포 전에는 404가 나도 정상 ("배치"). `alarm-roll`도 같지만 **앱 맞추기(3b) 머지 뒤에 배포**함
 
 ### 확인 못 한 것 (이 PC에 Deno · Docker · 카카오 키가 없음)
@@ -546,3 +557,15 @@ npm test                          # 데이터 모양 확인 (제약 · 외래키
 - 결과 `{replayed, appointment: {appointment_id, title, appointment_at} | null, participant_id | null, after: [알람 행…], before}` — 알람 행 시각은 `to_jsonb`라 PostgREST 직접 select와 같은 ISO 글자(칸 순서만 jsonb가 짧은 이름부터로 바꿈)
 - 7일 지난 키는 pg_cron `request-keys-purge`(매일 18:30 UTC = 03:30 KST)가 지움. 서버 · 앱 배포보다 이 마이그레이션이 먼저 적용돼야 함 (서버가 함수를 부르므로)
 - 시험: `tests/commit-rpc.mjs` (한 번에 들어감 · 원자성 · 재전송 · 키 재사용 · 남의 알람 · 권한 · purge)
+
+## 일정 고치기 · 지우기 DB 함수 (`20261129230000_appointment_edit_apply.sql`, 완결점 2-11)
+
+`appointment-edit`(Edge `edit-run.ts` · 서버 `edit_run.py`)이 뒤 회차 지우기 → 참여 조건 → 알람 → 약속 행 → 재시도 기록 → 같은 날 다른 일정의 기상을 PostgREST로 따로 쓰던 것을 `public.appointment_edit_apply(...)` 한 번으로 바꿈. 한 트랜잭션이라 중간에 실패하면 전부 취소됨(전엔 반쯤 바뀐 채 남아 같은 요청을 다시 보내야 맞춰졌고, 공동 약속은 되돌리기 코드로 흉내). **두 쪽 모두 이 함수를 부름** — 서버가 멈춰 Edge로 넘어가도 같음
+
+- 계산은 서버가 먼저 전부 함(7.1.3 기상 재판정은 읽어 둔 날에 이번 변경을 얹은 "쓴 뒤 모습"으로). 함수는 받은 것을 순서대로 씀: 약속 지우기 → (LEAVE) 내 참여 지우기 → 참여 칸 · 알람 → 반복 규칙 비우기 → 대상 약속 행 → `roll_attempts`
+- `service_role`만 실행. RLS 정책이 막던 것은 함수가 다시 확인: 개인 약속은 만든 사람, 공동 약속은 참여 중인 그룹원(고치기 · 지우기는 안 지난 약속), 남의 참여 행은 대상 공동 약속의 참여 중인 그룹원 것만, 지울 약속은 대상이나 내 같은 묶음 회차만, 쓸 수 있는 칸은 정해 둔 것만
+- 대상 행을 먼저 잠금(`for update`). 공동 약속 고치기는 읽은 시각 · 장소 이름(`p_expect`)이 그사이 바뀌었으면 `EDIT_CONFLICT`. 동시 수정 보호(2-12)의 버전 값도 여기에 더하면 됨 (지금 모르는 칸은 거절)
+- 오류: `P0002` → `NOT_FOUND` · `P0001 EDIT_CONFLICT` → `CONFLICT` · `P0001 EDIT_FORBIDDEN`(지난 공동 약속 지우기) · `42501` → `FORBIDDEN`. 지우기 · 빠지기인데 대상이 그사이 없어졌으면 오류 없이 `{status: 'GONE'}` → 이미 지운 것과 같은 답
+- 푸시는 쓰기가 끝난 뒤에 보냄 (실패해도 고친 것은 남음, 응답 `warnings`에 `PUSH_NOT_SENT`)
+- **마이그레이션이 서버 · Edge 배포보다 먼저** 적용돼야 함 (함수가 없으면 고치기 · 지우기가 500)
+- 시험: `tests/edit-rpc.mjs` (한 번에 들어감 · 원자성 · 권한 · 허용 칸 · `p_expect` · GONE · 공동 약속) · 함수 시험은 `functions/_shared/edit-run.test.ts`의 `2-11` 항목

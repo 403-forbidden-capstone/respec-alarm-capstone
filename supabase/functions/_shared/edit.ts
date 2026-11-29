@@ -62,7 +62,7 @@ export function deleteMode(args: { recurring: boolean; group: boolean; scope: Ed
 // ---------------------------------------------------------------------------
 
 // 약속을 고치거나 지울 수 있는 사람. 개인 약속은 RLS가 만든 사람에게만 보여 주고, 공동 약속은 그 그룹에 참여 중인 그룹원 누구나 (#619 — 만든 사람(creator_id)은 기록일 뿐 권한 판단에 안 씀)
-//   그룹 참여 여부는 edit-run.ts assertGroupMember · DB 정책 appointments_update · appointments_delete_creator가 봄. NOT_VISIBLE = 못 찾음(없거나 남의 개인 약속)
+//   그룹 참여 여부는 edit-run.ts assertGroupMember · DB 함수 appointment_edit_apply가 봄 (앱의 직접 쓰기는 정책 appointments_update · appointments_delete_creator). NOT_VISIBLE = 못 찾음(없거나 남의 개인 약속)
 export function editorVerdict(args: { row: { creator_id: string | null; group_id: string | null } | null; userId: string }): 'OK' | 'NOT_VISIBLE' {
   if (!args.row) return 'NOT_VISIBLE';
   if (args.row.group_id != null || args.row.creator_id === args.userId) return 'OK';

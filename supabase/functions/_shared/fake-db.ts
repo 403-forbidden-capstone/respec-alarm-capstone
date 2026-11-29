@@ -1,6 +1,7 @@
 // 시험용 가짜 DB — supabase-js 쿼리 빌더 중 서버 함수가 쓰는 모양만 흉내 냄 (메모리 표). 배포되는 코드가 아님
 //   from(t).select/insert/update/delete/upsert + eq · neq · is · in · not(is null) · gt · gte · lt · lte · order · limit + single · maybeSingle + 개수(count · head)
 //   rpc(이름, 인자) — 시험이 rpcHandlers에 이름별로 답을 등록함 (호출은 rpcCalls에 남음). withRollRpc()는 alarm-roll이 쓰는 DB 함수 둘을 등록해 줌
+//   appointment_edit_apply(일정 고치기 · 지우기의 쓰기 한 번)는 처음부터 들어 있음
 //   기본키 만들기, alarms 유일 제약(참여 조건 + 종류), CASCADE 삭제
 //   (L1 PR 4b) appointments.exception_kind(이번만 고친 · 지운 회차, 기본 NULL). roll_due_series 흉내는 기준 회차에서 예외 회차를 뺌
 //   반복 회차 칸 (alarm_roll.sql): appointments · alarms(일정 없는 알람)는 insert 때 series_id · occurrence_on을 채우고(fill_series 트리거),
@@ -52,7 +53,7 @@ export class FakeDb {
   tables: Record<string, Row[]> = {};
   failOn: { table: string; op: Op }[] = [];
   calls: string[] = [];
-  rpcHandlers: Record<string, (args: Record<string, unknown>) => unknown> = {};
+  rpcHandlers: Record<string, (args: Record<string, unknown>) => unknown> = { appointment_edit_apply: (args) => appointmentEditApply(this, args) };
   rpcCalls: { name: string; args: Record<string, unknown> }[] = [];
   now = new Date(); // DB 함수 흉내가 created_at 같은 칸에 찍는 "지금" — 시험이 시계를 옮기며 바꿈
   private seq = 0;
@@ -79,7 +80,7 @@ export class FakeDb {
     try {
       return Promise.resolve({ data: handler(args), error: null });
     } catch (e) {
-      return Promise.resolve({ data: null, error: { message: e instanceof Error ? e.message : String(e), code: 'XX000' } });
+      return Promise.resolve({ data: null, error: { message: e instanceof Error ? e.message : String(e), code: (e as { code?: string }).code ?? 'XX000' } });
     }
   }
 
@@ -328,7 +329,7 @@ class FakeQuery implements PromiseLike<Result> {
     return null;
   }
 
-  private run(): Result {
+  run(): Result {
     const { db, table } = this;
     db.calls.push(`${this.op} ${table}`);
     if (db.failOn.some((f) => f.table === table && f.op === this.op)) return { data: null, error: { message: `injected failure: ${this.op} ${table}`, code: 'XX000' } };
@@ -541,4 +542,82 @@ function rollDueSeries(db: FakeDb, args: Record<string, unknown>) {
   const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
   due.sort((x, y) => x.due_at - y.due_at || cmp(x.user_id, y.user_id) || cmp(x.series_id, y.series_id));
   return due.slice(0, limit).map(({ due_at: _dueAt, ...row }) => row);
+}
+
+// ---------------------------------------------------------------------------
+// appointment_edit_apply 흉내 (마이그레이션 20261129230000)
+// ---------------------------------------------------------------------------
+
+// 한 트랜잭션: 중간에 어디서 실패해도(failOn 포함) 표를 부르기 전으로 되돌림 — 시험이 들고 있던 행 객체는 그대로 두고 칸만 되돌림
+//   권한 확인은 흉내 내지 않음 (실제 SQL은 supabase/tests/edit-rpc.mjs가 확인). 그사이 바뀜(p_expect) · 대상이 없어짐만 같게
+function appointmentEditApply(db: FakeDb, args: Record<string, unknown>) {
+  const saved = Object.entries(db.tables).map(([name, rows]) => ({ name, rows: rows.map((ref) => ({ ref, copy: structuredClone(ref) })) }));
+  try {
+    return applyEdit(db, args);
+  } catch (e) {
+    for (const key of Object.keys(db.tables)) delete db.tables[key];
+    for (const table of saved) {
+      db.tables[table.name] = table.rows.map(({ ref, copy }) => {
+        for (const key of Object.keys(ref)) delete ref[key];
+        return Object.assign(ref, copy);
+      });
+    }
+    throw e;
+  }
+}
+
+type EditEntry = { user_id: string; participant_id: string; fields: Row | null; alarm_updates: { alarm_id: string; patch: Row }[]; alarm_inserts: Row[]; alarm_removes: string[] };
+
+function applyEdit(db: FakeDb, args: Record<string, unknown>) {
+  const fail = (message: string, code: string): never => {
+    throw Object.assign(new Error(message), { code });
+  };
+  const done = (query: FakeQuery): Row[] => {
+    const result = query.run();
+    if (result.error) fail(result.error.message, result.error.code ?? 'XX000');
+    return (result.data ?? []) as Row[];
+  };
+  const action = args.p_action as string;
+  const userId = args.p_user_id as string;
+  const appointmentId = args.p_appointment_id as string;
+  const found = db.rows('appointments').find((a) => a.appointment_id === appointmentId);
+  if (!found) {
+    if (action === 'DELETE' || action === 'LEAVE') return { status: 'GONE', alarms: [] };
+    return fail('appointment_edit_apply: 약속을 못 찾음', 'P0002');
+  }
+  const seriesId = found.series_id;
+  const expect = args.p_expect as { appointment_at?: string; dest_name?: string } | null;
+  if (expect && (Date.parse(String(expect.appointment_at)) !== Date.parse(String(found.appointment_at)) || expect.dest_name !== found.dest_name)) fail('EDIT_CONFLICT', 'P0001');
+
+  const deleteIds = args.p_delete_ids as string[];
+  if (deleteIds.length) done(db.from('appointments').delete().in('appointment_id', deleteIds));
+  if (action === 'LEAVE') done(db.from('appointment_participants').delete().eq('appointment_id', appointmentId).eq('user_id', userId));
+
+  const alarms = (args.p_participants as EditEntry[]).map((entry) => {
+    if (!db.rows('appointment_participants').some((p) => p.participant_id === entry.participant_id && p.user_id === entry.user_id)) fail('appointment_edit_apply: 참여 조건을 못 찾음', 'P0002');
+    // JSON으로 건너가는 것처럼 undefined 칸은 빠짐
+    const fields = entry.fields ? (JSON.parse(JSON.stringify(entry.fields)) as Row) : null;
+    if (fields) done(db.from('appointment_participants').update(fields).eq('participant_id', entry.participant_id).eq('user_id', entry.user_id));
+    const rows: Row[] = [];
+    for (const u of entry.alarm_updates) {
+      const [row] = done(db.from('alarms').update(u.patch).eq('alarm_id', u.alarm_id).eq('participant_id', entry.participant_id).eq('user_id', entry.user_id).select());
+      if (!row) fail('appointment_edit_apply: 알람을 못 찾음', 'P0002');
+      rows.push(row);
+    }
+    for (const insert of entry.alarm_inserts) rows.push(...done(db.from('alarms').insert({ ...insert, user_id: entry.user_id, participant_id: entry.participant_id }).select()));
+    if (entry.alarm_removes.length) done(db.from('alarms').delete().in('alarm_id', entry.alarm_removes).eq('user_id', entry.user_id));
+    return rows;
+  });
+
+  if (args.p_clear_rule) done(db.from('appointments').update({ recurrence_rule: null }).eq('creator_id', userId).eq('series_id', seriesId).not('recurrence_rule', 'is', null));
+  if (args.p_patch) {
+    const rows = done(db.from('appointments').update(args.p_patch as Row).eq('appointment_id', appointmentId).select());
+    if (rows.length !== 1) fail('appointment_edit_apply: 약속을 못 찾음', 'P0002');
+  }
+  const attempts = args.p_clear_attempts as { all?: boolean; after?: string } | null;
+  if (attempts) {
+    const query = db.from('roll_attempts').delete().eq('user_id', userId).eq('series_id', seriesId);
+    done(attempts.all ? query : query.gt('occurrence_on', attempts.after));
+  }
+  return { status: 'OK', alarms };
 }

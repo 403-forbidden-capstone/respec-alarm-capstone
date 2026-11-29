@@ -18,6 +18,7 @@
     { "main": "supabase/functions/_shared/db.ts", "server": ["api/app/shared/db.py"] },
     { "main": "supabase/functions/_shared/draft.ts", "server": ["api/app/shared/draft.py"] },
     { "main": "supabase/functions/_shared/edit.ts", "server": ["api/app/shared/edit.py"] },
+    { "main": "supabase/functions/_shared/edit-apply.ts", "server": ["api/app/shared/edit_apply.py"] },
     { "main": "supabase/functions/_shared/edit-request.ts", "server": ["api/app/shared/edit_request.py"] },
     { "main": "supabase/functions/_shared/edit-run.ts", "server": ["api/app/shared/edit_run.py"] },
     { "main": "supabase/functions/_shared/env.ts", "server": ["api/app/shared/env.py", "api/app/core/config.py"] },
