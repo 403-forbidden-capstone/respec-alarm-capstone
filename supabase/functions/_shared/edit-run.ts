@@ -428,8 +428,8 @@ async function replanFor(
 
 // 공동 약속의 시각 · 장소를 그룹원이 고쳤을 때 다른 참여자들의 알람을 다시 계산해 씀 — 각자의 출발지 · 수단 · 준비 시간으로 (9-14).
 //   앞당김과 5분 미만 늦춤은 바로 쓰고, 5분 이상 늦춰지면 그 사람이 확인할 때까지 보류(D67, 9-11 · 9-12 — 그 사람 앱이 푸시의 needsConfirm을 보고 alarm-commit 미리 보기로 다시 계산해 묻고 저장)
-//   이미 울린 알람은 안 건드림(9-16). 계산을 못 한 사람(길찾기 안 됨 · 계산 불가)은 약속 시각이 안 바뀌었거나 5분 이상 늦춰지면 기존 알람을 그대로 두고 경고 · 확인 알림만(9-17), 앞당김 · 5분 미만 늦춤이면 알람을 약속이 옮겨진 만큼 같이 옮김(약속 행을 쓴 뒤, X-APPT-03). 사람 이름은 응답에 넣지 않음
-//   service 클라이언트로 읽고 쓰되 모든 조회를 그 참여자의 user_id로 좁힘(ctx를 그 사람 몫으로 바꿔서 같은 함수를 부름). DB 오류는 올리고(같은 요청을 다시 보내면 이어서 맞춰짐), 계산 못 하는 사람만 건너뜀
+//   이미 울린 알람은 안 건드림(9-16). 계산을 못 한 사람(길찾기 안 됨 · 계산 불가)은 약속 시각이 안 바뀌었거나 5분 이상 늦춰지면 기존 알람을 그대로 두고 경고 · 확인 알림만(9-17), 앞당김 · 5분 미만 늦춤이면 알람을 약속이 옮겨진 만큼 같이 옮김(약속 행과 한 번에 씀, X-APPT-03). 사람 이름은 응답에 넣지 않음
+//   service 클라이언트로 읽고 쓸 것은 batch에 담되, 모든 조회를 그 참여자의 user_id로 좁힘(ctx를 그 사람 몫으로 바꿔서 같은 함수를 부름). DB 오류는 올리고(아무것도 안 써짐), 계산 못 하는 사람만 건너뜀
 // 한 참여자를 맞춘 결과. UPDATED = 새 계산을 반영 · HELD = 5분 이상 늦춰져 확인 전 보류 · SKIPPED = 맞출 알람이 없음(다 울림) · NOT_UPDATED = 계산을 못 해 알람을 그대로 둠 ·
 //   SHIFT = 계산을 못 해 약속이 옮겨진 만큼 알람을 같이 옮김. write = 그 사람에게 쓸 것 (UPDATED · SHIFT)
 type ParticipantChange = Parameters<EditBatch['add']>[0];
@@ -500,7 +500,7 @@ async function syncOne(ctx: EditCtx, a: { row: EditRow; patched: ReturnType<type
     const made = await replanFor(pctx, penv, { row, patched, participant: p, alarms, snapshot, excluded: new Set([row.appointment_id]), oldAt, newAt, tz });
     // 장소가 바뀌었는데 길찾기가 안 돼 근사값 · 내 이동 기록뿐이면 그 사람의 기존 알람을 그대로 두고 '이동 시간 확인 필요' 경고만 (9-17)
     const source = made.plan.travel.chosen?.source;
-    //   약속 시각도 바뀌었으면 지난번 이동 간격 그대로 알람을 같이 옮김 (X-APPT-03, 쓰기는 약속 행을 쓴 뒤)
+    //   약속 시각도 바뀌었으면 지난번 이동 간격 그대로 알람을 같이 옮김 (X-APPT-03, 약속 행과 한 번에 씀)
     if (patched.changed.place && (source === 'ESTIMATE' || source === 'CACHED')) return shifted() ?? { userId: p.user_id, kind: 'NOT_UPDATED', warning: ROUTE_FAILED };
     const diff: AlarmDiff = { insert: made.diff.insert, update: made.diff.update.filter((u) => !rung.has(u.alarm_id)), remove: made.diff.remove.filter((id) => !rung.has(id)) };
     const changes = alarmChanges(alarms.filter((x) => !rung.has(x.alarm_id)), [...diff.update.map((u) => u.patch), ...diff.insert]);
@@ -793,7 +793,7 @@ export async function deleteAppointment(ctx: EditCtx, req: Extract<EditRequest, 
 
   const env = new Env(ctx);
   const at = new Date(row.appointment_at);
-  // 공동 약속은 안 지난 약속만 지움 (DB 정책 appointments_delete_creator · 고치기와 같은 하루 경계, X-APPT-01 · #619). 정책이 막으면 0행이라 오류 없이 성공처럼 보이므로 먼저 거절
+  // 공동 약속은 안 지난 약속만 지움 (DB 함수 appointment_edit_apply · 정책 appointments_delete_creator와 같은 하루 경계, X-APPT-01 · #619). 이유(PAST_APPOINTMENT)를 담아 쓰기 전에 거절
   if (group && at.getTime() < localDayRange(ctx.now, await env.tz()).start.getTime()) {
     throw new HttpError('UNPROCESSABLE', '지난 약속이에요', { reason: 'PAST_APPOINTMENT' });
   }

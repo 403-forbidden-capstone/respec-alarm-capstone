@@ -56,6 +56,7 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
     q(`insert into public.alarms (alarm_id, participant_id, user_id, alarm_type, scheduled_at, sound_key) values ($1, $2, $3, $4, $5, 'old')`, [id(n), id(pt), user, type, at]);
   // 내 반복 묶음 3회차(1 · 2 · 3) + 남(U2)의 약속 90 + 재시도 기록
   const seedSeries = async () => {
+    await clean();
     await su();
     for (const [n, at] of [[1, FUTURE], [2, NEXT], [3, LAST]]) {
       await appointment(n, at, { series: 1, rule: 'FREQ=WEEKLY;BYDAY=MO' });
@@ -70,6 +71,7 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
   };
   // 공동 약속 50 (만든 사람 U1, U1 · U2 참여, U3은 그룹 밖)
   const seedGroup = async (at = FUTURE) => {
+    await clean(); // 앞 항목이 예외로 끝나 정리를 못 했어도 이어지게
     await su();
     const [{ group_id }] = await q(`insert into public.groups (group_name, owner_id) values ('수정 시험', $1) returning group_id`, [U1]);
     await q(`insert into public.group_members (group_id, user_id, invite_status, joined_at) values ($1, $2, 'JOINED', now())`, [group_id, U2]);
@@ -272,6 +274,60 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
     await clean();
     return upd.startsWith('P0002') && del === 'P0001 EDIT_FORBIDDEN' && same && left.status === 'OK' && c.pt === 1 && c.mine === 0 && c.other === 1 && personal.startsWith('22023') && gone.n === 0
       ? true : { upd, del, same, left, c, personal, gone };
+  });
+
+  await check('수정 함수 빠지기: 밖의 사람은 P0002, 약속을 지우거나 고치는 인자 · 남의 항목은 42501 — 아무것도 안 바뀜. 그룹을 나간 만든 사람은 남은 내 참여를 지움', async () => {
+    await seedGroup();
+    const before = await snapshot();
+    const outsider = await errorOf({ user: U3, action: 'LEAVE', target: id(50) });
+    const withDelete = await errorOf({ user: U2, action: 'LEAVE', target: id(50), deletes: [id(50)] });
+    const withPatch = await errorOf({ user: U2, action: 'LEAVE', target: id(50), patch: { title: 'x' } });
+    const withRule = await errorOf({ user: U2, action: 'LEAVE', target: id(50), clearRule: true });
+    const withAttempts = await errorOf({ user: U2, action: 'LEAVE', target: id(50), attempts: { all: true } });
+    const withOthers = await errorOf({ user: U2, action: 'LEAVE', target: id(50), participants: [entry(U1, 500, { alarm_removes: [id(5000)] })] });
+    const same = (await snapshot()) === before;
+    await clean();
+    const pastGroup = await seedGroup(PAST);
+    await su();
+    await q(`update public.group_members set invite_status = 'LEFT' where group_id = $1 and user_id = $2`, [pastGroup, U1]); // 만든 사람이 나감 — 지난 약속은 만든 사람 칸 · 참여가 남음
+    const creator = await apply({ action: 'LEAVE', target: id(50) });
+    await su();
+    const [c] = await q(`select count(*)::int as n from public.appointment_participants where appointment_id = $1 and user_id = $2`, [id(50), U1]);
+    await clean();
+    return outsider.startsWith('P0002') && [withDelete, withPatch, withRule, withAttempts, withOthers].every((e) => e.startsWith('42501')) && same && creator.status === 'OK' && c.n === 0
+      ? true : { outsider, withDelete, withPatch, withRule, withAttempts, withOthers, same, creator, c };
+  });
+
+  await check('수정 함수: 지난 공동 약속 되돌리기는 P0002, 나간 그룹 약속의 내 참여는 못 씀(42501) — 아무것도 안 바뀜', async () => {
+    await seedGroup(PAST);
+    const before = await snapshot();
+    const restore = await errorOf({ action: 'RESTORE', target: id(50), patch: { exception_kind: 'EDITED' } });
+    const restoreSame = (await snapshot()) === before;
+    await clean();
+    const group = await seedGroup(PAST);
+    await appointment(52, FUTURE, { owner: U2 }); // 내(U2) 개인 약속 — 이것을 고치면서 나간 그룹의 참여를 같이 쓰려 함
+    await su();
+    await q(`update public.group_members set invite_status = 'LEFT' where group_id = $1 and user_id = $2`, [group, U2]); // 지난 약속의 참여는 남음
+    const leftBefore = await snapshot();
+    const stale = await errorOf({ user: U2, target: id(52), participants: [entry(U2, 501, { fields })] });
+    const leftSame = (await snapshot()) === leftBefore;
+    await clean();
+    return restore.startsWith('P0002') && restoreSame && stale.startsWith('42501') && leftSame ? true : { restore, restoreSame, stale, leftSame };
+  });
+
+  await check('수정 함수: 항목 · 알람 고치기 · p_clear_attempts의 모르는 칸과 객체가 아닌 fields는 22023 — 아무것도 안 바뀜', async () => {
+    await seedSeries();
+    const before = await snapshot();
+    const base = entry(U1, 10, {});
+    const results = {
+      entry: await errorOf({ participants: [{ ...base, alarm_remove: [id(100)] }] }),
+      fields: await errorOf({ participants: [{ ...base, fields: [] }] }),
+      update: await errorOf({ participants: [{ ...base, alarm_updates: [{ alarm_id: id(100), patch: patchOf(), expect: {} }] }] }),
+      attempts: await errorOf({ action: 'DELETE', attempts: { al: true } }),
+    };
+    const same = (await snapshot()) === before;
+    await clean();
+    return Object.values(results).every((e) => e.startsWith('22023')) && same ? true : { ...results, same };
   });
 
   await check('수정 함수: 친구가 제안해 바뀐 알람(original_scheduled_at)은 새 시각을 쓰면 원래 시각 두 칸이 비워짐(guard_alarm_original) · 시각이 같으면 그대로', async () => {

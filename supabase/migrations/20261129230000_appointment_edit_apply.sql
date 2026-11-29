@@ -43,11 +43,11 @@ revoke execute on function private.edit_check_keys(jsonb, text[], text) from pub
 --   p_expect         null 또는 {appointment_at, dest_name} — 읽은 뒤 그사이 안 바뀌었어야 하는 값 (공동 약속 고치기, #619)
 --   p_delete_ids     지울 약속 — 대상 자신, 또는 내 개인 약속의 같은 묶음 회차만. 이미 없는 id는 지나감
 --   p_participants   차례대로 적용 [{user_id, participant_id, fields: {…} | null, alarm_updates: [{alarm_id, patch: {…}}], alarm_inserts: [{alarm_id, …}], alarm_removes: [alarm_id]}]
---                    내 참여, 또는 대상 공동 약속에 참여 중인 그룹원의 참여만
+--                    내 참여(내가 만들었거나 참여 중인 그룹의 약속), 또는 대상 공동 약속에 참여 중인 그룹원의 참여만. 모르는 칸은 거절
 --   p_clear_rule     true면 대상 묶음의 내 모든 회차에서 반복 규칙을 비움 (개인 약속만)
 --   p_patch          대상 약속 행에 쓸 값 (null = 안 고침)
 --   p_clear_attempts null | {"all": true} | {"after": "YYYY-MM-DD"} — 대상 묶음의 roll_attempts 정리
---   LEAVE는 대상 약속의 내 참여를 지움 (알람은 CASCADE)
+--   LEAVE는 대상 약속의 내 참여를 지움 (알람은 CASCADE). p_delete_ids · p_patch · p_clear_rule · p_clear_attempts · 남의 항목은 못 씀
 -- 결과 jsonb
 --   {status: 'OK', alarms: [[알람 행…], …]}  p_participants의 항목마다 그 항목이 고친 것 ‖ 만든 것(넣은 순서). 행 = plan.ts ALARM_COLUMNS
 --   {status: 'GONE', alarms: []}            지우기 · 빠지기인데 대상 약속이 그사이 없어짐 — 아무것도 안 씀
@@ -55,7 +55,7 @@ revoke execute on function private.edit_check_keys(jsonb, text[], text) from pub
 --   P0002                  대상 · 참여 조건 · 알람이 없거나 부른 사람 것이 아님 → 서버가 NOT_FOUND
 --   P0001 EDIT_CONFLICT    p_expect와 지금 값이 다름 → CONFLICT
 --   P0001 EDIT_FORBIDDEN   지난 공동 약속은 지울 수 없음 → FORBIDDEN
---   42501                  남의 행을 쓰려 함 · 지난 날로 옮김 → FORBIDDEN
+--   42501                  남의 행을 쓰려 함 · 지난 날로 옮김 · 빠지기에 못 쓰는 인자 → FORBIDDEN
 --   그 밖의 DB 오류(제약 위반 등)는 그대로
 
 create function public.appointment_edit_apply(
@@ -80,6 +80,7 @@ declare
   c_alarm constant text[] := array['alarm_type', 'scheduled_at', 'intensity', 'voice_tone', 'sound_key', 'vibration', 'is_enabled', 'time_source', 'intensity_source', 'last_calculated_at'];
   c_participant constant text[] := array['est_travel_minutes', 'travel_source', 'prepare_minutes', 'outing_prep_minutes', 'outing_prep_source', 'outing_prep_model', 'wake_detached'];
   c_appointment constant text[] := array['title', 'appointment_at', 'dest_name', 'dest_lat', 'dest_lng', 'importance', 'recurrence_rule', 'exception_kind'];
+  c_entry       constant text[] := array['user_id', 'participant_id', 'fields', 'alarm_updates', 'alarm_inserts', 'alarm_removes'];
   v_target      public.appointments%rowtype;
   v_day_start   timestamptz;
   v_item        jsonb;
@@ -106,10 +107,22 @@ begin
     raise exception 'appointment_edit_apply: 약속을 못 찾음' using errcode = 'P0002';
   end if;
 
-  -- 2. 권한 — 개인 약속은 만든 사람, 공동 약속은 참여 중인 그룹원 (고치기 · 지우기는 안 지난 약속만, 하루 경계 = 부른 사람 시간대 오늘 0시)
+  -- 2. 권한 — 개인 약속은 만든 사람, 공동 약속은 참여 중인 그룹원 (고치기 · 지우기 · 되돌리기는 안 지난 약속만, 하루 경계 = 부른 사람 시간대 오늘 0시)
   if p_action = 'LEAVE' then
     if v_target.group_id is null then
       raise exception 'appointment_edit_apply: 공동 약속이 아님' using errcode = '22023';
+    end if;
+    -- 빠지기는 내 참여를 지우는 것뿐 — 약속을 지우거나 고치는 인자, 남의 항목은 못 씀
+    if coalesce(array_length(p_delete_ids, 1), 0) > 0 or p_patch is not null or coalesce(p_clear_rule, false) or p_clear_attempts is not null
+       or exists (select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) e
+                  where (e ->> 'user_id')::uuid is distinct from p_user_id) then
+      raise exception 'appointment_edit_apply: 빠지기에서 쓸 수 없는 인자' using errcode = '42501';
+    end if;
+    -- 약속이 보이는 사람만: 참여 중인 그룹원, 또는 만든 사람 (그룹을 나갔어도 남은 내 참여는 지울 수 있음)
+    if v_target.creator_id is distinct from p_user_id
+       and not exists (select 1 from public.group_members gm
+                       where gm.group_id = v_target.group_id and gm.user_id = p_user_id and gm.invite_status = 'JOINED') then
+      raise exception 'appointment_edit_apply: 약속을 못 찾음' using errcode = 'P0002';
     end if;
   elsif v_target.group_id is null then
     if v_target.creator_id is distinct from p_user_id then
@@ -124,9 +137,8 @@ begin
     if v_target.appointment_at < v_day_start then
       if p_action = 'DELETE' then
         raise exception 'EDIT_FORBIDDEN' using errcode = 'P0001';
-      elsif p_action = 'UPDATE' then
-        raise exception 'appointment_edit_apply: 지난 약속' using errcode = 'P0002';
       end if;
+      raise exception 'appointment_edit_apply: 지난 약속' using errcode = 'P0002';
     end if;
     if p_patch ? 'appointment_at' and (p_patch ->> 'appointment_at')::timestamptz < v_day_start then
       raise exception 'appointment_edit_apply: 지난 날로 옮길 수 없음' using errcode = '42501';
@@ -165,6 +177,10 @@ begin
 
   -- 6. 참여 조건 · 알람 — 항목 순서대로, 항목 안에서는 참여 칸 → 알람 고치기 → 만들기 → 지우기
   for v_item in select * from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) loop
+    perform private.edit_check_keys(v_item, c_entry, '항목');
+    if jsonb_typeof(v_item -> 'fields') not in ('object', 'null') then
+      raise exception 'appointment_edit_apply: 항목의 fields 모양이 아님' using errcode = '22023';
+    end if;
     v_uid := (v_item ->> 'user_id')::uuid;
     v_pid := (v_item ->> 'participant_id')::uuid;
     select ap.appointment_id into v_appt from public.appointment_participants ap
@@ -172,12 +188,19 @@ begin
     if not found then
       raise exception 'appointment_edit_apply: 참여 조건을 못 찾음' using errcode = 'P0002';
     end if;
-    if v_uid is distinct from p_user_id and not (
-      v_target.group_id is not null and v_appt = p_appointment_id
-      and exists (select 1 from public.group_members gm
-                  where gm.group_id = v_target.group_id and gm.user_id = v_uid and gm.invite_status = 'JOINED')
-    ) then
-      raise exception 'appointment_edit_apply: 남의 참여 조건' using errcode = '42501';
+    if v_uid is distinct from p_user_id then
+      if not (v_target.group_id is not null and v_appt = p_appointment_id
+              and exists (select 1 from public.group_members gm
+                          where gm.group_id = v_target.group_id and gm.user_id = v_uid and gm.invite_status = 'JOINED')) then
+        raise exception 'appointment_edit_apply: 남의 참여 조건' using errcode = '42501';
+      end if;
+    elsif not exists (select 1 from public.appointments a
+                      where a.appointment_id = v_appt
+                        and (a.creator_id = p_user_id
+                             or exists (select 1 from public.group_members gm
+                                        where gm.group_id = a.group_id and gm.user_id = p_user_id and gm.invite_status = 'JOINED'))) then
+      -- 내 참여 행이라도 볼 수 없는 약속(나간 그룹의 남은 참여)은 못 씀 — RLS appointment_participants_update_own과 같음
+      raise exception 'appointment_edit_apply: 볼 수 없는 약속의 참여 조건' using errcode = '42501';
     end if;
 
     if jsonb_typeof(v_item -> 'fields') = 'object' then
@@ -187,12 +210,16 @@ begin
 
     v_rows := '[]'::jsonb;
     for v_write in select * from jsonb_array_elements(coalesce(v_item -> 'alarm_updates', '[]'::jsonb)) loop
+      perform private.edit_check_keys(v_write, array['alarm_id', 'patch'], '알람 고치기');
       v_alarm_id := (v_write ->> 'alarm_id')::uuid;
       perform private.edit_check_keys(v_write -> 'patch', c_alarm, '알람');
       if not exists (select 1 from public.alarms al where al.alarm_id = v_alarm_id and al.participant_id = v_pid and al.user_id = v_uid) then
         raise exception 'appointment_edit_apply: 알람을 못 찾음: %', v_alarm_id using errcode = 'P0002';
       end if;
       v_row := private.commit_update_row('alarms', 'alarm_id', v_alarm_id, v_uid, v_write -> 'patch', c_cols);
+      if v_row is null then
+        raise exception 'appointment_edit_apply: 알람을 못 찾음: %', v_alarm_id using errcode = 'P0002';
+      end if;
       v_rows := v_rows || jsonb_build_array(v_row);
     end loop;
 
@@ -238,6 +265,7 @@ begin
 
   -- 9. 반복 회차 재시도 기록 (service 전용 표)
   if p_clear_attempts is not null then
+    perform private.edit_check_keys(p_clear_attempts, array['all', 'after'], 'p_clear_attempts');
     delete from public.roll_attempts r
     where r.user_id = p_user_id and r.series_id = v_target.series_id
       and (coalesce((p_clear_attempts ->> 'all')::boolean, false)
