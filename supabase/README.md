@@ -491,7 +491,7 @@ npx supabase@2.119.0 functions deploy alarm-events-device --project-ref gomrhctw
 npx supabase@2.119.0 functions deploy group-status-device --project-ref gomrhctwjvttoqifxktt --use-api   # 기상 알람 그룹 상태 안내. 20261121110000_group_wake_for_device 마이그레이션 적용 뒤에. 배포 전에는 폰이 404를 받고 개인화 음성만 읽음
 npx supabase@2.119.0 functions deploy alarm-roll    --project-ref gomrhctwjvttoqifxktt --use-api   # 앱 맞추기(3b) 머지 뒤에. appointment_edit 마이그레이션 적용 뒤에 다시 배포
 npx supabase@2.119.0 functions deploy account-delete --project-ref gomrhctwjvttoqifxktt --use-api   # friend_account_delete 마이그레이션 적용 뒤에 (그 전에는 prepare_account_delete가 없어 500)
-npx supabase@2.119.0 functions deploy appointment-edit --project-ref gomrhctwjvttoqifxktt --use-api   # appointment_edit 마이그레이션 적용 뒤에
+npx supabase@2.119.0 functions deploy appointment-edit --project-ref gomrhctwjvttoqifxktt --use-api   # appointment_edit · appointment_edit_apply 마이그레이션 적용 뒤에
 npx supabase@2.119.0 functions deploy timetable-extract --project-ref gomrhctwjvttoqifxktt --use-api   # ai_calls_point_timetable 마이그레이션 적용 뒤에 — 먼저 배포하면 호출 기록(TT)이 제약에 걸려 안 쌓이고 하루 한도가 풀림
 ```
 
@@ -539,3 +539,15 @@ npm test                          # 데이터 모양 확인 (제약 · 외래키
 - 결과 `{replayed, appointment: {appointment_id, title, appointment_at} | null, participant_id | null, after: [알람 행…], before}` — 알람 행 시각은 `to_jsonb`라 PostgREST 직접 select와 같은 ISO 글자(칸 순서만 jsonb가 짧은 이름부터로 바꿈)
 - 7일 지난 키는 pg_cron `request-keys-purge`(매일 18:30 UTC = 03:30 KST)가 지움. 서버 · 앱 배포보다 이 마이그레이션이 먼저 적용돼야 함 (서버가 함수를 부르므로)
 - 시험: `tests/commit-rpc.mjs` (한 번에 들어감 · 원자성 · 재전송 · 키 재사용 · 남의 알람 · 권한 · purge)
+
+## 일정 고치기 · 지우기 DB 함수 (`20261129230000_appointment_edit_apply.sql`, 완결점 2-11)
+
+`appointment-edit`(Edge `edit-run.ts` · 서버 `edit_run.py`)이 뒤 회차 지우기 → 참여 조건 → 알람 → 약속 행 → 재시도 기록 → 같은 날 다른 일정의 기상을 PostgREST로 따로 쓰던 것을 `public.appointment_edit_apply(...)` 한 번으로 바꿈. 한 트랜잭션이라 중간에 실패하면 전부 취소됨(전엔 반쯤 바뀐 채 남아 같은 요청을 다시 보내야 맞춰졌고, 공동 약속은 되돌리기 코드로 흉내). **두 쪽 모두 이 함수를 부름** — 서버가 멈춰 Edge로 넘어가도 같음
+
+- 계산은 서버가 먼저 전부 함(7.1.3 기상 재판정은 읽어 둔 날에 이번 변경을 얹은 "쓴 뒤 모습"으로). 함수는 받은 것을 순서대로 씀: 약속 지우기 → (LEAVE) 내 참여 지우기 → 참여 칸 · 알람 → 반복 규칙 비우기 → 대상 약속 행 → `roll_attempts`
+- `service_role`만 실행. RLS 정책이 막던 것은 함수가 다시 확인: 개인 약속은 만든 사람, 공동 약속은 참여 중인 그룹원(고치기 · 지우기는 안 지난 약속), 남의 참여 행은 대상 공동 약속의 참여 중인 그룹원 것만, 지울 약속은 대상이나 내 같은 묶음 회차만, 쓸 수 있는 칸은 정해 둔 것만
+- 대상 행을 먼저 잠금(`for update`). 공동 약속 고치기는 읽은 시각 · 장소 이름(`p_expect`)이 그사이 바뀌었으면 `EDIT_CONFLICT`. 동시 수정 보호(2-12)의 버전 값도 여기에 더하면 됨 (지금 모르는 칸은 거절)
+- 오류: `P0002` → `NOT_FOUND` · `P0001 EDIT_CONFLICT` → `CONFLICT` · `P0001 EDIT_FORBIDDEN`(지난 공동 약속 지우기) · `42501` → `FORBIDDEN`. 지우기 · 빠지기인데 대상이 그사이 없어졌으면 오류 없이 `{status: 'GONE'}` → 이미 지운 것과 같은 답
+- 푸시는 쓰기가 끝난 뒤에 보냄 (실패해도 고친 것은 남음, 응답 `warnings`에 `PUSH_NOT_SENT`)
+- **마이그레이션이 서버 · Edge 배포보다 먼저** 적용돼야 함 (함수가 없으면 고치기 · 지우기가 500)
+- 시험: `tests/edit-rpc.mjs` (한 번에 들어감 · 원자성 · 권한 · 허용 칸 · `p_expect` · GONE · 공동 약속) · 함수 시험은 `functions/_shared/edit-run.test.ts`의 `2-11` 항목
