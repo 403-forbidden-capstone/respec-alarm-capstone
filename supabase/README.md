@@ -56,7 +56,7 @@ select vault.create_secret('<service_role 키>', 'service_role_key');
 
 | 이름 | 무엇 | 누가 읽고 씀 |
 |---|---|---|
-| 표 `server_routes` | 함수 · 작업별 담당. `kind` = `function`(앱이 부르는 Edge 함수) · `job`(pg_cron 예약 작업), `mode` = 함수 `edge` · `canary` · `server` / 작업 `edge` · `shadow` · `server`. 처음 값: 함수 6줄(`place-search` · `place-reverse` · `alarm-suggest` · `alarm-commit` · `appointment-edit` · `alarm-roll`) · 작업 3줄(`wake-check` · `alarm-roll` · `suggestion-generate`) 전부 `edge`. 줄이 없으면 `edge`로 봄 | 서버(service_role)와 SQL 편집기. 앱은 못 읽음 |
+| 표 `server_routes` | 함수 · 작업별 담당. `kind` = `function`(앱이 부르는 Edge 함수) · `job`(pg_cron 예약 작업), `mode` = 함수 `edge` · `canary` · `server` / 작업 `edge` · `shadow` · `server`. 처음 값: 함수 6줄(`place-search` · `place-reverse` · `alarm-suggest` · `alarm-commit` · `appointment-edit` · `alarm-roll`) · 작업 3줄(`wake-check` · `alarm-roll` · `suggestion-generate`) 전부 `edge`, `20261129235500`에서 함수 5줄(`account-delete` · `alarm-events-device` · `briefing-device` · `notify` · `suggestion-apply`)을 `edge`로 더함. `alarm-events-device`는 폰 네이티브가 저장한 Edge 주소로만 불러서 이 줄이 아직 닿지 않음. 줄이 없으면 `edge`로 봄 | 서버(service_role)와 SQL 편집기. 앱은 못 읽음 |
 | 표 `server_route_users` | `canary`(지정한 계정만 서버로) 대상 계정 | 서버 · SQL 편집기. 앱은 못 읽음 |
 | 표 `server_heartbeat` | 작업마다 한 줄. `alive_at` = 스케줄러가 돌았음(감시용), `last_success_at` = 그 작업이 서버에서 `server` 모드로 성공함 | 서버가 씀. `run_job`이 `last_success_at`을 읽음 |
 | RPC `get_server_routes()` | 앱이 로그인한 뒤 부름. 함수 줄마다 부른 사람에게 해당하는 `edge` · `server` 값 하나만 돌려줌 (`canary`는 대상 계정만 `server`). 작업 줄 · 대상 목록은 안 줌 | 앱(authenticated) · service_role. anon 못 부름 |
@@ -128,7 +128,7 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 |---|---|
 | 표 `server_health` | 대상마다 한 줄. `api` = 앱 함수 길 — DB가 1분마다 `probe_url`(기본 `https://api.respecalarm.com/health`, nginx → api 컨테이너까지 앱과 같은 길)을 pg_net으로 GET. `scheduler` = 예약 작업 — `server_heartbeat.alive_at`(스케줄러가 60초마다 씀)이 90초 안인지. `recent` = 최근 관찰 10개(o 성공 · f 실패 · u 모름) |
 | 표 `server_health_events` | `up` ↔ `down`이 바뀐 순간마다 한 줄 (운영 페이지 `/ops`가 읽을 것). 90일 지나면 지움 |
-| `server_routes.edge_fallback` | `true`(기본, 지금 9줄 전부) = Edge에 사본이 있어 넘겨도 됨. `false` = 서버에만 있는 함수(앞으로 AI 함수) — 넘기지 않음, `mode`는 `server`만 가능(제약) |
+| `server_routes.edge_fallback` | `true`(기본, 지금 모든 줄) = Edge에 사본이 있어 넘겨도 됨. `false` = 서버에만 있는 함수(앞으로 AI 함수) — 넘기지 않음, `mode`는 `server`만 가능(제약) |
 | `private.check_server_health()` | pg_cron `server-health`(1분마다)가 부름. 관찰 → 판정 → 바뀌면 기록 |
 | `get_server_routes()` | `api`가 `down`이면 `edge_fallback` 줄을 `edge`로 돌려줌 (demo-me 예외 · canary 규칙은 그대로, 돌려주는 모양도 그대로) |
 | `private.run_job()` | `scheduler`가 `down`이면 `server` 5분 작업(`wake-check` · `alarm-roll`)을 서버 성공 기록과 상관없이 바로 Edge로. `edge_fallback = false` 작업은 서버가 멈춰도 Edge를 안 부름. 하루 한 번 제안(primary · safety)은 그대로 |

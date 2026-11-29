@@ -1537,7 +1537,7 @@ await check('realtime · cron · Vault가 없는 DB에도 마이그레이션이 
 
 const OPS_DIR = fileURLToPath(new URL('../ops/', import.meta.url));
 const ROUTE_TABLES = ['server_routes', 'server_route_users', 'server_heartbeat'];
-const ROUTE_FUNCTIONS = ['alarm-commit', 'alarm-roll', 'alarm-suggest', 'appointment-edit', 'place-reverse', 'place-search'];
+const ROUTE_FUNCTIONS = ['account-delete', 'alarm-commit', 'alarm-events-device', 'alarm-roll', 'alarm-suggest', 'appointment-edit', 'briefing-device', 'notify', 'place-reverse', 'place-search', 'suggestion-apply'];
 const ROUTE_JOBS = ['alarm-roll', 'suggestion-generate', 'wake-check'];
 const EDGE_BASE = 'https://abc.supabase.co/functions/v1/';
 
@@ -1586,12 +1586,12 @@ await check('서버 전환 스위치 표: server_routes · server_route_users ·
   return bad.length === 0 && read === true && write === true && beat === true ? true : { bad, read, write, beat };
 });
 
-await check('서버 전환 스위치 초기값: 함수 6줄 · 작업 3줄이 전부 edge이고 하트비트 3줄은 기록이 없음 (적용만으로는 동작이 안 바뀜)', async () => {
+await check('서버 전환 스위치 초기값: 함수 11줄 · 작업 3줄이 전부 edge이고 하트비트 3줄은 기록이 없음 (적용만으로는 동작이 안 바뀜)', async () => {
   const routes = await q(`select kind, name, mode from public.server_routes order by kind, name`);
   const beats = await q(`select job_name, alive_at, last_success_at from public.server_heartbeat order by job_name`);
   const users = await q(`select 1 from public.server_route_users`);
   const want = [...ROUTE_FUNCTIONS.map((n) => ['function', n]), ...ROUTE_JOBS.map((n) => ['job', n])];
-  return routes.length === 9 && routes.every((r, i) => r.kind === want[i][0] && r.name === want[i][1] && r.mode === 'edge')
+  return routes.length === want.length && routes.every((r, i) => r.kind === want[i][0] && r.name === want[i][1] && r.mode === 'edge')
     && beats.length === 3 && beats.every((b, i) => b.job_name === ROUTE_JOBS[i] && b.alive_at === null && b.last_success_at === null) && users.length === 0
     ? true : { routes, beats, users };
 });
@@ -1631,10 +1631,11 @@ await check('get_server_routes(): 앱은 나에게 적용되는 값(edge · serv
     const none = await mapOf(null);   // 로그인 없는 요청(authenticated지만 uid 없음)
     await as(null, 'anon');
     const anon = await expectErr(() => q(`select * from public.get_server_routes()`), /permission denied/);
-    const expectA = { 'alarm-commit': 'edge', 'alarm-roll': 'edge', 'alarm-suggest': 'server', 'appointment-edit': 'edge', 'place-reverse': 'edge', 'place-search': 'server' };
+    // 함수 줄 전부(이름 순)가 오고, 위에서 바꾼 두 줄만 server
+    const expectA = { ...Object.fromEntries(ROUTE_FUNCTIONS.map((n) => [n, 'edge'])), 'alarm-suggest': 'server', 'place-search': 'server' };
     const expectB = { ...expectA, 'place-search': 'edge' };
-    return a.keys === 'mode,name' && a.n === 6 && JSON.stringify(a.mode) === JSON.stringify(expectA)
-      && b.n === 6 && JSON.stringify(b.mode) === JSON.stringify(expectB)
+    return a.keys === 'mode,name' && a.n === ROUTE_FUNCTIONS.length && JSON.stringify(a.mode) === JSON.stringify(expectA)
+      && b.n === ROUTE_FUNCTIONS.length && JSON.stringify(b.mode) === JSON.stringify(expectB)
       && JSON.stringify(none.mode) === JSON.stringify(expectB) && anon === true
       ? true : { a, b, none, anon };
   });
@@ -1817,7 +1818,7 @@ await check('cron(pg_cron)이 없는 DB에서도 마이그레이션이 적용되
     const [{ n }] = (await bare.query(`select count(*)::int as n from public.server_routes`)).rows;
     const [{ r }] = (await bare.query(`select private.run_job('wake-check') as r`)).rows;
     const [{ s }] = (await bare.query(`select private.run_job('suggestion-generate', 'safety') as s`)).rows;
-    return n === 9 && r === null && s === null ? true : { n, r, s };
+    return n === 14 && r === null && s === null ? true : { n, r, s };
   } finally {
     await bare.close();
   }
@@ -1883,7 +1884,7 @@ const setApi = async (state, extra = {}) => {
   await q(`update public.server_health set state = $1, enabled = $2, probe_url = $3 where target = 'api'`, [state, extra.enabled ?? true, 'url' in extra ? extra.url : PROBE_URL]);
 };
 
-await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(서버 /health 주소) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 9줄 모두 edge_fallback = true', async () => {
+await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(서버 /health 주소) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 14줄 모두 edge_fallback = true', async () => {
   const bad = [];
   for (const t of ['server_health', 'server_health_events']) {
     const [x] = await q(`select c.relrowsecurity as rls, (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
@@ -1904,7 +1905,7 @@ await check('자동 넘김 표: server_health · server_health_events는 RLS가 
     { target: 'api', enabled: true, probe_url: PROBE_URL, state: 'up', recent: '', probe_id: null },
     { target: 'scheduler', enabled: true, probe_url: null, state: 'up', recent: '', probe_id: null }]);
   return bad.length === 0 && read === true && write === true && log === true && JSON.stringify(rows) === want && ev[0].n === 0
-    && fb[0].n === 9 && fb[0].all_on === true ? true : { bad, read, write, log, rows, ev, fb };
+    && fb[0].n === ROUTE_FUNCTIONS.length + ROUTE_JOBS.length && fb[0].all_on === true ? true : { bad, read, write, log, rows, ev, fb };
 });
 
 await check('자동 넘김 제약: Edge 사본 없는 줄(edge_fallback = false)은 server만 · 확인 주소는 api 줄에만, http(s) · 쿼리 · 조각 없이 · 대상 · 상태 · 관찰 모양 · 기록의 상태는 서로 달라야 함', async () => {
@@ -2014,8 +2015,10 @@ await check('get_server_routes(): api가 down이면 Edge 사본이 있는 함수
       const noUrl = await routesAs(A);
       await setApi('up');
       const back = await routesAs(A);
-      const wantUp = { 'ai-only': 'server', 'alarm-commit': 'server', 'alarm-roll': 'edge', 'alarm-suggest': 'server', 'appointment-edit': 'server', 'place-reverse': 'edge', 'place-search': 'server' };
-      const wantDown = { 'ai-only': 'server', 'alarm-commit': 'edge', 'alarm-roll': 'edge', 'alarm-suggest': 'edge', 'appointment-edit': 'edge', 'place-reverse': 'edge', 'place-search': 'edge' };
+      // 함수 줄 전부 + 시험용 ai-only (이름 순 — DB가 주는 순서)
+      const wantMap = (server) => Object.fromEntries([...ROUTE_FUNCTIONS, 'ai-only'].sort().map((n) => [n, server.includes(n) ? 'server' : 'edge']));
+      const wantUp = wantMap(['ai-only', 'alarm-commit', 'alarm-suggest', 'appointment-edit', 'place-search']);
+      const wantDown = wantMap(['ai-only']);
       const s = JSON.stringify;
       return s(up) === s(wantUp) && s(down) === s(wantDown) && s(downB) === s(wantDown) && s(downDemo) === s(wantDown)
         && s(off) === s(wantUp) && s(noUrl) === s(wantUp) && s(back) === s(wantUp)
