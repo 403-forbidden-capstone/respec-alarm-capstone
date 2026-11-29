@@ -1001,6 +1001,9 @@ isOneToOne: false
 "alarm_commit_apply":
 { Args: { "p_alarm_inserts": Json,"p_alarm_removes": (string)[],"p_alarm_updates": Json,"p_appointment": Json,"p_appointment_ref": Json,"p_before": Json,"p_edit_logs": Json,"p_key": string,"p_mode": string,"p_participant": Json,"p_request_hash": string,"p_user_id": string }; Returns: Json
                            },
+"appointment_edit_apply":
+{ Args: { "p_action": string,"p_appointment_id": string,"p_clear_attempts": Json,"p_clear_rule": boolean,"p_delete_ids": (string)[],"p_expect": Json,"p_participants": Json,"p_patch": Json,"p_user_id": string }; Returns: Json
+                           },
 "appointment_joiners":
 { Args: { "p_appointment_id": string }; Returns: {
               "hidden": boolean,"joined": boolean,"user_id": string

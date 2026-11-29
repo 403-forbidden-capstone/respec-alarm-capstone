@@ -4189,6 +4189,7 @@ for (const ch of ['ch02', 'ch03', 'ch04', 'ch05', 'ch06', 'ch11', 'ch07', 'ch08'
 
 await (await import('./prepare-ml-approval.mjs')).default(FRIEND_CTX);
 await (await import('./commit-rpc.mjs')).default(FRIEND_CTX);   // 알람 저장 DB 함수 (정할 일 0-10)
+await (await import('./edit-rpc.mjs')).default(FRIEND_CTX);   // 일정 고치기 · 지우기 DB 함수 (완결점 2-11)
 await (await import('./device-events.mjs')).default(FRIEND_CTX);   // 폰이 앱 없이 올리는 기록 (alarm-events-device) + DB 트리거
 await (await import('./scenarios/day.mjs')).default(FRIEND_CTX);   // 4명 그룹의 하루 시나리오 (서버 쪽) — 사람 여럿 · 시간 순서 · 설정 변화
 

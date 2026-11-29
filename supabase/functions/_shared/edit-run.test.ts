@@ -1,6 +1,7 @@
 // appointment-edit 본문(edit-run.ts) — 가짜 DB(fake-db.ts) + 가짜 카카오(분 고정, 부른 수 셈)로.
 // 달력: 2026-10-26 월(지금 10:00) · 27 화 · 29 목 · 11-03 화 · 11-05 목 · 11-10 화 · 11-12 목. 모두 한국 시각
-// 부른 사람의 RLS를 흉내 내는 껍데기(asUser)로 읽고 쓰게 해서, 남의 약속이 안 보이는 것까지 같이 확인함. service가 닿은 표도 지켜봄(serviceTables)
+// 부른 사람의 RLS를 흉내 내는 껍데기(asUser)로 읽게 해서, 남의 약속이 안 보이는 것까지 같이 확인함. service가 직접 닿은 표도 지켜봄(serviceTables)
+// 쓰기는 DB 함수 appointment_edit_apply 한 번 — 가짜 DB가 흉내 내고(중간 실패면 되돌림), 실제 SQL은 supabase/tests/edit-rpc.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -354,9 +355,9 @@ test('이후 모두 고치기: 이 회차를 고치고(표시 지움) 뒤 회차
   const target = row(env.db, ids[1])!;
   assert.deepEqual([hm(target.appointment_at), target.title, target.exception_kind, target.occurrence_on], ['08:30', '세미나2', null, '2026-10-29']);
   assert.equal(lines(env.db, ids[1]).find((l) => l.startsWith('DEPARTURE')), 'DEPARTURE 07:30 on');
-  // 뒤 날짜의 재시도 기록만 정리됨 (이 날짜 앞의 기록은 그대로) — service가 닿은 표는 roll_attempts · 참여 기록 확인뿐
+  // 뒤 날짜의 재시도 기록만 정리됨 (이 날짜 앞의 기록은 그대로) — service는 표를 직접 안 건드림 (정리도 DB 함수 안에서)
   assert.deepEqual(env.db.rows('roll_attempts').map((r) => r.occurrence_on), ['2026-10-28']);
-  assert.deepEqual([...env.serviceTables], ['roll_attempts']);
+  assert.deepEqual([...env.serviceTables], []);
 
   // roll이 새 기준(이 회차의 08:30)으로 다시 만듦
   const kakao = fakeKakao(35);
@@ -985,20 +986,6 @@ test('9-32(고치기 하루 경계): 오늘 안으로 옮기기는 지난 약속
   await expectHttp(() => updateAppointment(ctxFor(seoul.env, A, { now: new Date('2026-10-29T16:00:00Z'), kakao: fakeKakao().lookup }), upd(seoul.id, { title: '서울 사람' }, 'this', true)), 'UNPROCESSABLE', 'PAST_APPOINTMENT');
 });
 
-// 약속 행 쓰기를 처음 okUpdates번만 통과시키고 그 뒤로는 0행(RLS가 막거나 그사이 지워진 것처럼)으로 만드는 RLS 껍데기
-function appointmentUpdatesFailAfter(base: Db, okUpdates: number): Db {
-  let n = 0;
-  return {
-    from(table: string) {
-      const q = base.from(table) as unknown as { update: (p: unknown) => { in: (c: string, v: string[]) => unknown } };
-      if (table !== 'appointments') return q;
-      const update = q.update.bind(q);
-      q.update = (p: unknown) => (n++ < okUpdates ? update(p) : update(p).in('appointment_id', [])) as ReturnType<typeof update>;
-      return q;
-    },
-    rpc: base.rpc,
-  } as unknown as Db;
-}
 // 참여 칸 · 알람의 비교용 모습 (다시 넣은 행은 칼럼 순서가 달라질 수 있어 칸을 골라 정렬)
 const stateOf = (db: FakeDb) =>
   JSON.stringify([
@@ -1007,72 +994,55 @@ const stateOf = (db: FakeDb) =>
     db.rows('alarms').map((r) => [r.alarm_id, r.user_id, r.alarm_type, r.scheduled_at, r.is_enabled, r.intensity]).sort(),
   ]);
 
-test('#619: 약속 행 쓰기가 실패하면 아무 알람도 안 바뀜 — 권한 확인에서 막힘(알람 쓰기 전) · 확인은 통과했는데 실제 쓰기가 실패(쓴 알람을 되돌림) 둘 다, 알림도 없음', async () => {
-  for (const okUpdates of [0, 1]) {
-    const { env, id } = await groupCase([A, B, 'u-c']);
-    const before = stateOf(env.db);
-    const spy = pushSpy();
-    const ctx = ctxFor(env, B, { kakao: fakeKakao().lookup, push: spy.push });
-    await expectHttp(() => updateAppointment({ ...ctx, userDb: appointmentUpdatesFailAfter(ctx.userDb, okUpdates) }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)), 'NOT_FOUND');
-    assert.equal(stateOf(env.db), before, `okUpdates=${okUpdates}`);
-    assert.equal(spy.sent.length, 0);
-    // 같은 요청을 막힘 없이 다시 보내면 정상으로 끝남 (되돌린 뒤라 처음부터 다시 맞춤)
-    const aBefore = times(env.db, id, A);
-    const ok = await updateAppointment(ctx, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true));
-    assert.ok(ok.saved);
-    assert.deepEqual(times(env.db, id, A), aBefore.map((t) => t - min(30)));
-  }
+test('#619 · 2-11: 약속 행 쓰기가 실패하면 아무 알람도 안 바뀌고 알림도 없음 — 같은 요청을 다시 보내면 정상으로 끝남', async () => {
+  const { env, id } = await groupCase([A, B, 'u-c']);
+  const before = stateOf(env.db);
+  const spy = pushSpy();
+  const ctx = ctxFor(env, B, { kakao: fakeKakao().lookup, push: spy.push });
+  const request = upd(id, { at: kst('2026-10-29T08:30') }, 'this', true);
+  env.db.failOn.push({ table: 'appointments', op: 'update' });
+  await quiet(() => expectHttp(() => updateAppointment(ctx, request), 'INTERNAL'));
+  assert.equal(stateOf(env.db), before);
+  assert.equal(spy.sent.length, 0);
+  env.db.failOn.length = 0;
+  const aBefore = times(env.db, id, A);
+  assert.ok((await updateAppointment(ctx, request)).saved);
+  assert.deepEqual(times(env.db, id, A), aBefore.map((t) => t - min(30)));
 });
 
-test('#619: 두 그룹원이 동시에 고치면 늦게 쓴 쪽은 CONFLICT — 먼저 고친 약속을 덮지 않고, 늦은 쪽이 쓴 알람은 되돌림', async () => {
+test('#619: 두 그룹원이 동시에 고치면 늦게 쓴 쪽은 CONFLICT — 먼저 고친 약속을 덮지 않고, 늦은 쪽은 아무것도 안 씀', async () => {
   const { env, id } = await groupCase([A, B, 'u-c']);
-  const ctx = ctxFor(env, B, { kakao: fakeKakao().lookup, push: pushSpy().push });
-  let n = 0;
+  const spy = pushSpy();
+  const ctx = ctxFor(env, B, { kakao: fakeKakao().lookup, push: spy.push });
   const racing = {
-    from(table: string) {
-      const q = ctx.userDb.from(table) as unknown as { update: (p: unknown) => unknown };
-      if (table === 'appointments') {
-        const update = q.update.bind(q);
-        q.update = (p: unknown) => {
-          if (++n === 2) row(env.db, id)!.appointment_at = iso('2026-10-29T10:00'); // B가 확인한 뒤 · 쓰기 전에 A가 10:00으로 고침
-          return update(p);
-        };
-      }
-      return q;
+    from: ctx.service.from,
+    rpc: (name: string, args?: Record<string, unknown>) => {
+      row(env.db, id)!.appointment_at = iso('2026-10-29T10:00'); // B가 읽은 뒤 · 쓰기 전에 A가 10:00으로 고침
+      return env.db.rpc(name, args);
     },
-    rpc: ctx.userDb.rpc,
   } as unknown as Db;
   const alarmsAndParts = () => JSON.parse(stateOf(env.db)).slice(1);
   const before = alarmsAndParts();
-  await expectHttp(() => updateAppointment({ ...ctx, userDb: racing }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)), 'CONFLICT');
+  await expectHttp(() => updateAppointment({ ...ctx, service: racing }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)), 'CONFLICT');
   assert.equal(hm(row(env.db, id)!.appointment_at), '10:00'); // 먼저 고친 값 그대로
-  assert.deepEqual(alarmsAndParts(), before); // 알람은 B가 고치기 전 그대로 (A의 고침이 맞춘 알람은 이 시험 밖)
+  assert.deepEqual(alarmsAndParts(), before);
+  assert.equal(spy.sent.length, 0);
 });
 
-test('#619: 다른 참여자 한 명을 맞추다 DB 오류가 나면 이미 맞춘 사람 · 나의 알람도 되돌림 — 약속 · 알람 모두 그대로', async () => {
+test('#619 · 2-11: 참여자 여럿을 쓰다가 마지막 사람에서 실패하면 앞에 쓴 사람 · 나의 알람까지 모두 그대로', async () => {
   const { env, id } = await groupCase([A, B, 'u-c']);
   const before = stateOf(env.db);
   const ctx = ctxFor(env, B, { kakao: fakeKakao().lookup, push: pushSpy().push });
-  let calls = 0;
   const service = {
-    from(table: string) {
-      // u-c의 참여 칸 쓰기에서 DB 오류 (A는 먼저 맞춰질 수 있음)
-      if (table === 'appointment_participants') {
-        const q = ctx.service.from(table) as unknown as { update: (p: unknown) => { eq: (c: string, v: string) => unknown } };
-        const update = q.update.bind(q);
-        q.update = (p: unknown) => {
-          const u = update(p) as { eq: (c: string, v: string) => unknown };
-          const eq = u.eq.bind(u);
-          u.eq = (c: string, v: string) => (c === 'user_id' && v === 'u-c' && 'est_travel_minutes' in (p as object) && ++calls === 1 ? Promise.resolve({ data: null, error: { message: 'boom', code: 'XX000' } }) : eq(c, v));
-          return u as ReturnType<typeof update>;
-        };
-        return q;
-      }
-      return ctx.service.from(table);
+    from: ctx.service.from,
+    rpc: (name: string, args?: Record<string, unknown>) => {
+      const entries = args!.p_participants as { user_id: string; alarm_updates: { alarm_id: string }[] }[];
+      assert.deepEqual(entries.map((e) => e.user_id).sort(), [A, B, 'u-c']);
+      entries.at(-1)!.alarm_updates[0].alarm_id = 'al-없음'; // 앞 두 사람을 쓴 뒤에 실패
+      return env.db.rpc(name, args);
     },
-    rpc: ctx.service.rpc,
   } as unknown as Db;
-  await assert.rejects(() => updateAppointment({ ...ctx, service }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)));
+  await expectHttp(() => updateAppointment({ ...ctx, service }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)), 'NOT_FOUND');
   assert.equal(stateOf(env.db), before);
 });
 
@@ -1191,7 +1161,7 @@ test('X-APPT-03(옮기는 대상): 이미 울린 알람은 그대로, 꺼 둔 �
   ]);
 });
 
-test('X-APPT-03(다시 보내기): 약속 행 쓰기가 실패한 요청을 다시 보내도 참여자 알람은 한 번만 옮겨짐(옮기기는 약속 행을 쓴 뒤) — 첫 시도는 알람을 안 건드림', async () => {
+test('X-APPT-03(다시 보내기): 약속 행 쓰기가 실패한 요청을 다시 보내도 참여자 알람은 한 번만 옮겨짐(약속 행과 한 번에 씀) — 첫 시도는 알람을 안 건드림', async () => {
   const { env, id } = await groupCase([A, B]);
   const lookup: TravelLookup = async ({ origin }) => {
     if (Math.abs(origin.lat - FAR.lat) < 0.001) throw new KakaoError('QUOTA', '시험용 한도 초과');
@@ -1264,18 +1234,34 @@ test('공동 약속에서 나만 빠지기: 내 참여 · 알람만 사라지고
   await expectHttp(() => leaveSharedAppointment(ctxFor(env, A), leave(own)), 'UNPROCESSABLE', 'NOT_SHARED');
 });
 
-test('service 클라이언트는 필요한 곳(재시도 기록 정리 · 공동 약속 기록 확인)에만 닿음 — 나머지 읽기 · 쓰기는 모두 부른 사람의 RLS 클라이언트', async () => {
+// 읽기만 되는 부른 사람 클라이언트 — 직접 쓰면 시험이 깨짐
+function readOnly(base: Db): Db {
+  return {
+    from(table: string) {
+      const q = base.from(table) as unknown as Record<string, unknown>;
+      for (const op of ['insert', 'update', 'delete', 'upsert']) q[op] = () => assert.fail(`부른 사람 클라이언트로 ${table}에 ${op}`);
+      return q;
+    },
+    rpc: () => assert.fail('부른 사람 클라이언트로 DB 함수를 부름'),
+  } as unknown as Db;
+}
+
+test('쓰기는 DB 함수 appointment_edit_apply뿐 — 부른 사람의 RLS 클라이언트는 읽기만, service는 표를 직접 안 건드림', async () => {
   const env = setup();
   const { thu } = await seededSeries(env);
   const ids = rawSeries(env.db, A, { ats: ['2026-10-29T15:00', '2026-11-03T15:00'], rule: 'FREQ=WEEKLY;BYDAY=TU,TH' });
   const single1 = await single(env, A, '2026-10-30T09:00');
-  const ctx = ctxFor(env, A, { kakao: fakeKakao().lookup });
+  const base = ctxFor(env, A, { kakao: fakeKakao().lookup });
+  const ctx = { ...base, userDb: readOnly(base.userDb) };
+  env.db.rpcCalls.length = 0;
   await updateAppointment(ctx, upd(thu.appointment_id as string, { title: 'x' }, 'this', true));
   await updateAppointment(ctx, upd(ids[0], { at: kst('2026-10-29T16:00') }, 'following', true));
   await deleteAppointment(ctx, del(ids[0], 'following'));
   await deleteAppointment(ctx, del(single1));
+  await deleteAppointment(ctx, del(thu.appointment_id as string));
   await restoreAppointment(ctx, restore(thu.appointment_id as string));
-  assert.deepEqual([...env.serviceTables].sort(), ['roll_attempts']);
+  assert.deepEqual([...env.serviceTables], []);
+  assert.deepEqual(env.db.rpcCalls.map((c) => c.name), Array.from({ length: 6 }, () => 'appointment_edit_apply')); // 쓰는 요청마다 한 번
 });
 
 // ===========================================================================
@@ -1297,36 +1283,111 @@ test('알람을 쓰다 실패하면 약속 행은 안 바뀐 채라 같은 요�
   assert.equal(row(env.db, thu.appointment_id as string)!.exception_kind, 'EDITED');
 });
 
-test('이후 모두 고치기 중간에 실패해도(뒤 회차는 이미 지움) 다시 보내면 이 회차가 고쳐지고 끝남', async () => {
+// ---- 2-11: 어느 쓰기에서 실패해도 아무것도 안 바뀜 ----
+
+// 같은 날(10/29) 09:00 반복 회차 + 11:00 약속 — 앞 일정이 바뀌면 11:00 약속의 기상까지 다시 써서 쓰기 종류가 많아짐
+async function dayWithSeries() {
   const env = setup();
   const ids = rawSeries(env.db, A, { ats: ['2026-10-29T09:00', '2026-11-03T09:00', '2026-11-05T09:00'], rule: 'FREQ=WEEKLY;BYDAY=TU,TH' });
-  const request = upd(ids[0], { at: kst('2026-10-29T08:30') }, 'following', true);
-  env.db.failOn.push({ table: 'appointments', op: 'update' });
-  await expectHttp(() => updateAppointment(ctxFor(env, A), request), 'INTERNAL');
-  assert.equal(hm(row(env.db, ids[0])!.appointment_at), '09:00'); // 이 회차는 그대로
-  assert.deepEqual(env.db.rows('appointments').map((a) => a.appointment_id), [ids[0]]); // 뒤 회차는 이미 지움
+  await single(env, A, '2026-10-29T11:00');
+  const series = row(env.db, ids[0])!.series_id as string;
+  env.db.rows('roll_attempts').push({ user_id: A, series_id: series, occurrence_on: '2026-11-10', tries: 1, next_try_at: iso('2026-10-26T11:00'), skipped: true, last_error: 'X' });
+  return { env, ids, ctx: ctxFor(env, A, { kakao: fakeKakao().lookup }) };
+}
 
-  env.db.failOn.length = 0;
-  const res = await updateAppointment(ctxFor(env, A), request);
-  assert.ok(res.saved);
-  assert.equal(hm(row(env.db, ids[0])!.appointment_at), '08:30');
-  assert.equal(lines(env.db, ids[0]).find((l) => l.startsWith('DEPARTURE')), 'DEPARTURE 07:30 on');
+type Scenario = { name: string; make: () => Promise<{ env: Env; run: () => Promise<unknown> }> };
+const onSeries = (name: string, run: (c: Awaited<ReturnType<typeof dayWithSeries>>) => Promise<unknown>, before?: (c: Awaited<ReturnType<typeof dayWithSeries>>) => Promise<unknown>): Scenario => ({
+  name,
+  make: async () => {
+    const c = await dayWithSeries();
+    await before?.(c);
+    return { env: c.env, run: () => run(c) };
+  },
 });
 
-test('되돌리기 중간에 실패해도(알람은 만들었는데 표시 쓰기 실패) 다시 보내면 이어서 끝남 — 같은 알람을 또 넣다 CONFLICT가 나지 않음 (로컬 리뷰 반영)', async () => {
+const scenarios: Scenario[] = [
+  onSeries('이번만 고치기', (c) => updateAppointment(c.ctx, upd(c.ids[0], { at: kst('2026-10-29T14:00') }, 'this', true))),
+  onSeries('이후 모두 고치기', (c) => updateAppointment(c.ctx, upd(c.ids[0], { at: kst('2026-10-29T14:00') }, 'following', true))),
+  onSeries('반복 끄기', (c) => updateAppointment(c.ctx, upd(c.ids[0], { recurrenceRule: null }, 'following', true))),
+  onSeries('이번만 지우기', (c) => deleteAppointment(c.ctx, del(c.ids[0], 'this'))),
+  onSeries('이후 모두 지우기', (c) => deleteAppointment(c.ctx, del(c.ids[0], 'following'))),
+  onSeries('되돌리기', (c) => restoreAppointment(c.ctx, restore(c.ids[0])), (c) => deleteAppointment(c.ctx, del(c.ids[0], 'this'))),
+  {
+    name: '공동 약속 고치기',
+    make: async () => {
+      const { env, id } = await groupCase([A, B, 'u-c']);
+      return { env, run: () => updateAppointment(ctxFor(env, A, { kakao: fakeKakao().lookup, push: pushSpy().push }), upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)) };
+    },
+  },
+  {
+    name: '공동 약속에서 빠지기',
+    make: async () => {
+      const { env, id } = await groupCase([A, B]);
+      await single(env, A, '2026-10-29T11:00');
+      return { env, run: () => leaveSharedAppointment(ctxFor(env, A), leave(id)) };
+    },
+  },
+];
+
+for (const scenario of scenarios) {
+  test(`2-11 ${scenario.name}: 쓰기 중 어느 단계에서 실패해도 아무것도 안 바뀌고, 같은 요청을 다시 보내면 끝남`, async () => {
+    // 먼저 성공하는 실행에서 이 동작이 하는 쓰기 종류를 모음
+    const dry = await scenario.make();
+    dry.env.db.calls.length = 0;
+    await dry.run();
+    // 약속 쪽 표만 — 푸시 기록 같은 쓰기는 저장이 끝난 뒤의 일이라 실패해도 고친 것은 남음
+    const writes = [...new Set(dry.env.db.calls.filter((c) => /^(insert|update|delete) (appointments|appointment_participants|alarms|roll_attempts)$/.test(c)))];
+    assert.ok(writes.length >= 2, writes.join());
+    for (const write of writes) {
+      const [op, table] = write.split(' ') as ['insert' | 'update' | 'delete', string];
+      const { env, run } = await scenario.make();
+      const before = snap(env.db);
+      env.db.failOn.push({ table, op });
+      await quiet(() => expectHttp(run, 'INTERNAL'));
+      assert.equal(snap(env.db), before, write);
+      env.db.failOn.length = 0;
+      await run();
+      assert.notEqual(snap(env.db), before, write);
+    }
+  });
+}
+
+test('2-11: 지우기 · 빠지기에서 쓰는 순간 약속이 이미 없으면 지운 것과 같은 답 — 아무것도 안 쓰고 알림도 없음, 고치기는 NOT_FOUND', async () => {
+  const goneBeforeWrite = (env: Env, ctx: EditCtx, id: string): EditCtx => ({
+    ...ctx,
+    service: {
+      from: ctx.service.from,
+      rpc: (name: string, args?: Record<string, unknown>) => {
+        env.db.tables.appointments = env.db.rows('appointments').filter((a) => a.appointment_id !== id);
+        return env.db.rpc(name, args);
+      },
+    } as unknown as Db,
+  });
+  const a = await groupCase([A, B]);
+  const spy = pushSpy();
+  const res = await deleteAppointment(goneBeforeWrite(a.env, ctxFor(a.env, A, { push: spy.push }), a.id), del(a.id));
+  assert.deepEqual([res.deleted, res.mode, res.deleted_appointment_ids, res.ring_packages, res.canceled_alarm_ids], [false, 'NONE', [], [], []]);
+  assert.equal(spy.sent.length, 0);
+
+  const b = await groupCase([A, B]);
+  const mine = alarmIds(b.env.db, b.id, A);
+  const left = await leaveSharedAppointment(goneBeforeWrite(b.env, ctxFor(b.env, A), b.id), leave(b.id));
+  assert.deepEqual([left.left, [...left.canceled_alarm_ids].sort()], [true, [...mine].sort()]);
+
+  const c = await groupCase([A, B]);
+  await expectHttp(() => updateAppointment(goneBeforeWrite(c.env, ctxFor(c.env, A, { kakao: fakeKakao().lookup }), c.id), upd(c.id, { title: '없어진 약속' }, 'this', true)), 'NOT_FOUND');
+});
+
+test('되돌리기: 지운 회차에 알람이 남아 있어도(2-11 전에 반쯤 실패한 흔적) 같은 알람을 또 넣지 않고 이어서 끝남', async () => {
   const env = setup();
   const ids = rawSeries(env.db, A, { ats: ['2026-10-29T09:00', '2026-11-03T09:00'], rule: 'FREQ=WEEKLY;BYDAY=TU,TH' });
-  await deleteAppointment(ctxFor(env, A), del(ids[1], 'this'));
-  env.db.failOn.push({ table: 'appointments', op: 'update' });
-  await expectHttp(() => restoreAppointment(ctxFor(env, A), restore(ids[1])), 'INTERNAL');
-  assert.equal(row(env.db, ids[1])!.exception_kind, 'CANCELED'); // 표시는 그대로, 알람은 이미 만들어 둔 상태
-  assert.equal(kinds(env.db, ids[1]), 'ARRIVE,DEPARTURE,PREPARE,WAKE');
-
-  env.db.failOn.length = 0;
+  row(env.db, ids[1])!.exception_kind = 'CANCELED'; // 알람 4개는 있는데 표시는 지운 회차
+  const before = alarmIds(env.db, ids[1]);
   const res = await restoreAppointment(ctxFor(env, A), restore(ids[1]));
   assert.deepEqual([res.restored, res.reason], [true, undefined]);
   assert.equal(row(env.db, ids[1])!.exception_kind, 'EDITED');
   assert.equal(kinds(env.db, ids[1]), 'ARRIVE,DEPARTURE,PREPARE,WAKE'); // 알람이 두 벌이 되지 않음
+  assert.deepEqual(alarmIds(env.db, ids[1]).sort(), before.sort());
 });
 
 test('runEdit이 action에 맞는 함수를 부름', async () => {
@@ -1423,27 +1484,17 @@ test('9-18(서버): 그룹을 나간(내보내진) 만든 사람은 약속이 �
   assert.deepEqual(spy.sent, []);
 });
 
-// 서비스 클라이언트의 참여 조건 update만 DB 오류로 만든 껍데기 (읽기는 그대로)
-function failingParticipantUpdate(env: Env): Db {
-  return {
-    from: (table: string) => {
-      const q = env.db.from(table);
-      return table === 'appointment_participants'
-        ? new Proxy(q, {
-            get: (target, prop) =>
-              prop === 'update' ? () => ({ eq: () => ({ eq: () => Promise.resolve({ data: null, error: { message: 'boom', code: 'XX000' } }) }) }) : (target as never as Record<string | symbol, unknown>)[prop] instanceof Function ? ((target as never as Record<string | symbol, (...a: unknown[]) => unknown>)[prop]).bind(target) : (target as never as Record<string | symbol, unknown>)[prop],
-          })
-        : q;
-    },
-    rpc: (name: string, args?: Record<string, unknown>) => env.db.rpc(name, args),
-  } as unknown as Db;
+// 서비스 클라이언트의 한 표 읽기만 DB 오류로 만든 껍데기
+function failingServiceRead(env: Env, broken: string): Db {
+  const failed: unknown = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? (resolve: (value: unknown) => void) => resolve({ data: null, error: { message: 'boom', code: 'XX000' } }) : () => failed) });
+  return { from: (table: string) => (table === broken ? failed : env.db.from(table)), rpc: (name: string, args?: Record<string, unknown>) => env.db.rpc(name, args) } as unknown as Db;
 }
 
 test('9-14(오류): 참여자를 맞추다 DB 오류가 나면 "건너뜀"으로 삼키지 않고 요청이 실패(500) — 약속 행은 안 바뀌고 푸시도 없어서, 같은 요청을 다시 보내면 이어서 맞춰짐', async () => {
   const { env, id } = await groupCase();
   const bBefore = times(env.db, id, B);
   const spy = pushSpy();
-  const ctx = { ...ctxFor(env, A, { kakao: fakeKakao().lookup, push: spy.push }), service: failingParticipantUpdate(env) };
+  const ctx = { ...ctxFor(env, A, { kakao: fakeKakao().lookup, push: spy.push }), service: failingServiceRead(env, 'alarms') };
   await quiet(() => assert.rejects(() => updateAppointment(ctx, upd(id, { at: kst('2026-10-29T08:50') }, 'this', true)), (e: unknown) => e instanceof HttpError && e.status === 500));
   assert.equal(hm(row(env.db, id)!.appointment_at), '09:00');   // 약속 행은 그대로
   assert.deepEqual(times(env.db, id, B), bBefore);
