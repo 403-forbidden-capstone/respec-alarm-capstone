@@ -13,7 +13,9 @@
 // 중복 막는 키: 옵션 idempotencyKey를 주면 헤더 Idempotency-Key로 보냄 (CORS는 허용). 서버가 아직 안 읽음 — 읽게 되면 쓰기 호출(alarm-commit)이 같은 키로 재전송해도 한 번만 저장됨
 //
 // 서버 전환 스위치 (M2, 완결점 1-9) — 함수마다 길이 둘: Edge(위 방식) / 우리 서버(FastAPI)
-//   · 길은 DB 표 server_routes가 정함 (edgeRoutes.ts: get_server_routes() 5분 캐시, 못 읽으면 전부 edge). EXPO_PUBLIC_API_BASE_URL이 없거나 https가 아니면 표를 묻지도 않고 Edge
+//   · 길은 DB 표 server_routes가 정함 (edgeRoutes.ts: get_server_routes() 1분 캐시, 못 읽으면 전부 edge). EXPO_PUBLIC_API_BASE_URL이 없거나 https가 아니면 표를 묻지도 않고 Edge
+//   · 서버가 멈추면 DB가 알아서 표 값 대신 edge를 돌려줌(서버 자동 넘김 E4). 서버를 못 쓰는 응답을 받으면 표 캐시를 버려 다음 호출이 새로 읽음 —
+//     쓰기 함수도 다음 호출부터는 Edge로 감. 같은 호출을 Edge로 다시 보내지는 않음(아래 "쓰기 함수는 …")
 //   · server면 POST {EXPO_PUBLIC_API_BASE_URL}/fn/<이름> — 본문 · 응답 · 오류 모양은 Edge와 같음. 로그인 토큰은 호출마다 읽어 Authorization으로 싣고,
 //     401이면 refreshSession 뒤 한 번만 다시. 시간 초과(AbortController, 폰에서는 취소 오류의 name이 달라 "우리가 취소했는지"로 판정) → TIMEOUT, 서버에 못 닿음 → NETWORK
 //     JSON이 아닌 본문(우리 서버 앞단 nginx)은 상태로 판정 — 단 웹에서는 nginx가 만든 오류에 CORS 헤더가 없으면 브라우저가 응답을 못 읽어 NETWORK으로 보임(폰은 읽힘)
@@ -22,11 +24,11 @@
 //     서버가 연속 3번 못 쓸 상태면 5분 동안은 서버를 건너뛰고 바로 Edge, 5분 뒤에는 한 건만 서버로 시험(차단기). 카카오 같은 바깥 서비스 문제(PLACE_UNAVAILABLE)는
 //     서버가 아니라 바깥 문제라 Edge로 안 보냄(Edge도 같은 카카오를 부름)
 //   · 못 막는 것: 200인데 내용이 틀린 응답 · 토큰 검사 차이는 계약 시험 · canary가 막음. 쓰기 함수는 서버가 실패해도 Edge로 대신 부르지 않음(이미 처리됐을 수 있어 두 번 쓰면 안 됨)
-//   · 되돌리기: 표의 해당 줄을 edge로 (앱은 다음에 표를 읽을 때 — 최대 5분, 앱을 다시 켜면 바로)
+//   · 되돌리기: 표의 해당 줄을 edge로 (앱은 다음에 표를 읽을 때 — 최대 1분, 앱을 다시 켜면 바로)
 import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js';
 import { ERROR_STATUS, type ErrorCode } from '@shared/errors.ts';
 
-import { claimServerAttempt, recordServerFailure, recordServerSuccess, routeFor, serverBaseUrl } from './edgeRoutes';
+import { claimServerAttempt, invalidateRoutes, recordServerFailure, recordServerSuccess, routeFor, serverBaseUrl } from './edgeRoutes';
 import { UserError } from './errors';
 import { supabase } from './supabase';
 
@@ -212,6 +214,7 @@ async function callServer<T>(name: string, body: Record<string, unknown> | undef
     } catch (e) {
       last = e instanceof EdgeError ? e : new EdgeError('UNKNOWN');
       if (serverUnusable(last, read)) {
+        invalidateRoutes(); // 다음 호출은 표를 새로 읽음 — DB가 서버 멈춤으로 보고 edge를 돌려주면 쓰기 함수도 그때부터 Edge
         if (recordServerFailure()) warn('[edge] 서버를 연속 3번 못 씀 — 5분 동안 읽기 함수는 서버를 건너뛰고 Edge로 바로 보냄');
       } else if (last.status !== null) recordServerSuccess(); // 서버가 답함(정상 거절 4xx · 바깥 서비스 문제) = 살아 있음
       if (!RETRYABLE.includes(last.code)) break;

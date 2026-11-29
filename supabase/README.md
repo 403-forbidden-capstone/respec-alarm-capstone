@@ -92,7 +92,7 @@ update public.server_routes set mode = 'edge' where mode <> 'edge';
 **앱이 표를 쓰는 법** (M2, `mobile/src/lib/edge.ts` · `edgeRoutes.ts` — 앱 JS는 서버 함수를 `callEdge()` 한 곳으로만 부름. 예외 둘: 폰 네이티브가 같은 기기 키로 Edge `alarm-briefing-device`(새벽 브리핑 갱신) · `alarm-events-device`(알림 버튼 · 자동 기상 판정을 앱 없이 올림)를 직접 부르는 길(`lib/alarmSync/briefingDevice.ts`, 이 스위치 · 표를 안 거침. 기록 올리는 함수 주소는 키에 담긴 `alarm-briefing-device` 주소의 끝만 바꿔 Kotlin `DeviceUploadRules.eventsUrl`이 만듦)과 개발 빌드의 로컬 Live 토큰 서버)
 
 - 서버 주소는 앱 빌드에 고정(`EXPO_PUBLIC_API_BASE_URL`, https · origin 하나만). 없거나 모양이 틀리면 표를 묻지도 않고 Edge만 부름 → 표가 잘못 바뀌어도 로그인 토큰이 남의 주소로 가지 않음. 이 값을 EAS 환경 · 웹 빌드에 넣는 것은 서버 배포(완결점 1-7) 뒤
-- 로그인한 뒤 `get_server_routes()`를 읽어 5분 동안 씀(사용자가 바뀌면 바로 다시). 못 읽으면(오류 · 모양 이상 · 3초 넘게 걸림) **전부 `edge`**, 옛 값도 안 씀. 실패하면 30초 동안은 다시 안 물음 → 표를 `edge`로 되돌려도 앱에는 **최대 5분**(앱을 다시 켜면 바로) 뒤에 반영됨. 옛 APK(v0.0.2)는 이 코드가 없어 계속 Edge만 부름
+- 로그인한 뒤 `get_server_routes()`를 읽어 1분 동안 씀(사용자가 바뀌면 바로 다시, 11/29 E4 전에는 5분). 못 읽으면(오류 · 모양 이상 · 3초 넘게 걸림) **전부 `edge`**, 옛 값도 안 씀. 실패하면 30초 동안은 다시 안 물음 → 표를 `edge`로 되돌려도 앱에는 **최대 1분**(앱을 다시 켜면 바로) 뒤에 반영됨. 서버를 못 쓰는 응답(네트워크 · 시간 초과 · 서버 오류 등)을 받으면 그 자리에서 캐시를 버려 다음 호출이 표를 새로 읽음(아래 "서버 자동 넘김"). 옛 APK(v0.0.2)는 이 코드가 없어 계속 Edge만 부름
 - `server`인 함수는 `POST {주소}/fn/<이름>`으로 부르고(본문 · 응답 · 오류 모양은 Edge와 같음) 로그인 토큰은 호출마다 새로 읽어 실음. 401이면 토큰을 갱신해 한 번만 다시. 오류는 앱 오류 코드로 그대로 읽음(서버만 쓰는 코드 `AUTH_UNAVAILABLE` = 서버가 공개 키 목록을 못 받아 토큰을 확인할 수 없음, 503 — 로그아웃시키지 않음)
 - 읽기 함수(`place-search` · `place-reverse`)는 서버를 못 쓰는 상태로 답하면 **Edge로 한 번만 더** (서버 1번 → Edge 1번, 앱 로그 한 줄). 못 쓰는 상태 = 네트워크 · 4초 시간 초과 · 서버 오류(`INTERNAL`) · 서버 설정 안 됨(`NOT_CONFIGURED`, 예: 카카오 키가 아직 서버에 없음) · 공개 키를 못 받음(`AUTH_UNAVAILABLE`) · 경로 없음(404 · 405, 서버 이미지를 되돌렸거나 아직 안 올린 경우). 서버가 정상으로 거절한 응답(4xx)과 카카오 같은 바깥 서비스 문제(`PLACE_UNAVAILABLE`)는 Edge로 보내도 같은 결과라 대체하지 않음. 서버가 연속 3번 못 쓸 상태면 5분 동안 서버를 건너뛰고 바로 Edge, 5분 뒤에는 **한 건만** 서버로 시험(나머지는 그 결과가 나올 때까지 Edge). 쓰기 함수 실패는 Edge로 대신 부르지 않음(이미 처리됐을 수 있음) — 200인데 내용이 틀린 응답은 이 자동 대체로 못 막고 계약 시험 · canary가 막음
 - 시간 초과는 폰(Expo)의 fetch가 취소 오류 이름을 `AbortError`로 주지 않아서 "우리 타이머가 취소했는지"로 판정함. 웹에서는 서버 앞단 nginx가 직접 만드는 오류(요청 1MB 초과 413 · 429 · 502 · 504)에 CORS 헤더가 없으면 브라우저가 응답을 못 읽어 `NETWORK`으로 보임(폰은 읽힘) — 완결점 1-9 ③을 웹에서 확인할 때 따로 볼 것
@@ -119,6 +119,34 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 
 - 서버 스케줄러가 실제로 도는 중에 원복하면(작업 줄이 `shadow` · `server`) pg_cron이 Edge를 부르는 동안 서버도 같은 일을 함 (기록 · 푸시는 한 번만 남아 안전하지만 낭비) → 원복 전에 `update public.server_routes set mode = 'edge' where mode <> 'edge';`를 먼저 실행함
 - `suggestion-generate`를 `edge` → `server`로 바꾸는 일은 18:00 ~ 18:15 KST 사이를 피함 (그날 Edge가 두 번 돌 수 있음. 제안 유일 인덱스로 둘째는 0건이라 안전)
+
+## 서버 자동 넘김 (`20261129120000_server_auto_failover.sql`, 완결점 E4 · R3 일부)
+
+서버(EC2)가 멈추면 사람이 스위치 표를 `edge`로 바꾸지 않아도 앱 함수는 Edge로, 예약 작업은 pg_cron이 Edge로 이어받고, 살아나면 다시 서버로 돌아감. **표 `server_routes`의 `mode`는 안 바꿈** — 넘김은 RPC · `run_job`이 읽는 순간에만 일어나고, 표에 적힌 값(운영자가 정한 담당)은 그대로 남음.
+
+| 이름 | 무엇 |
+|---|---|
+| 표 `server_health` | 대상마다 한 줄. `api` = 앱 함수 길 — DB가 1분마다 `probe_url`(기본 `https://api.respecalarm.com/health`, nginx → api 컨테이너까지 앱과 같은 길)을 pg_net으로 GET. `scheduler` = 예약 작업 — `server_heartbeat.alive_at`(스케줄러가 60초마다 씀)이 90초 안인지. `recent` = 최근 관찰 10개(o 성공 · f 실패 · u 모름) |
+| 표 `server_health_events` | `up` ↔ `down`이 바뀐 순간마다 한 줄 (운영 페이지 `/ops`가 읽을 것). 90일 지나면 지움 |
+| `server_routes.edge_fallback` | `true`(기본, 지금 9줄 전부) = Edge에 사본이 있어 넘겨도 됨. `false` = 서버에만 있는 함수(앞으로 AI 함수) — 넘기지 않음, `mode`는 `server`만 가능(제약) |
+| `private.check_server_health()` | pg_cron `server-health`(1분마다)가 부름. 관찰 → 판정 → 바뀌면 기록 |
+| `get_server_routes()` | `api`가 `down`이면 `edge_fallback` 줄을 `edge`로 돌려줌 (demo-me 예외 · canary 규칙은 그대로, 돌려주는 모양도 그대로) |
+| `private.run_job()` | `scheduler`가 `down`이면 `server` 5분 작업(`wake-check` · `alarm-roll`)을 서버 성공 기록과 상관없이 바로 Edge로. `edge_fallback = false` 작업은 서버가 멈춰도 Edge를 안 부름. 하루 한 번 제안(primary · safety)은 그대로 |
+
+**판정** — `up` → `down`: 최근 5번 중 실패 3번 / `down` → `up`: 5번 연속 성공. 결과가 아예 안 온 확인(u, pg_net 쪽 문제일 수 있음)은 실패로 안 셈. 끊김과 복귀를 다르게 잡은 이유는 아래 표.
+
+| 값 | 정한 것 | 이유 |
+|---|---|---|
+| 확인 대상 | 앱 함수 = 서버 `/health`를 DB가 직접 GET, 예약 작업 = 스케줄러 하트비트 | 하트비트는 `scheduler` 컨테이너가 씀 — api 컨테이너 · nginx · 인증서가 죽어도 하트비트는 멀쩡할 수 있고, 스케줄러만 죽어도 api는 멀쩡함 |
+| 끊김 | 5번 중 3번 실패 (약 3 ~ 4분) | 배포 재시작(api 시작 대기 20초) · 한 번 끊김으로는 안 넘김. "연속 3번"이면 죽었다 살았다 하는 컨테이너(f f o f f o …)를 못 잡음 |
+| 복귀 | 5번 연속 성공 (약 5 ~ 6분) | 살아난 직후 다시 죽는 경우 왔다 갔다 하지 않게. 돌아가는 게 늦어도 그동안 Edge가 일함 |
+| 앱 캐시 | 1분 (전 5분) + 서버를 못 쓰는 응답 뒤 바로 버림 | 넘김 · 복귀가 앱에 닿는 시간. 표는 호출이 있을 때만 읽어 한 사람당 많아야 1분에 1번 |
+| 쓰기 | 다음 호출부터 Edge (같은 호출을 Edge로 다시 보내지는 않음) | 요청 키(`Idempotency-Key`)는 서버(`alarm_commit_apply`)만 읽고 Edge는 무시 → 응답을 잃은 저장을 Edge로 다시 보내면 두 벌이 될 수 있음 |
+| DB가 멈춤(11/21) | 할 것 없음 | 확인도 DB 안의 pg_cron이 돌려 DB가 멈춘 동안은 관찰이 없음(거짓 넘김이 안 쌓임). 그동안 앱은 RPC를 못 읽어 원래 규칙대로 전부 `edge` — Edge도 DB를 못 써서 결과는 같음 |
+
+- 끄기 · 주소 바꾸기 · 서버 전용 함수 넣기 SQL은 `ops/server-failover.sql`. `enabled = false`면 관찰을 멈추고 RPC · `run_job`이 상태를 안 봄 = 이 파일 이전 동작
+- 남는 빈틈: 서버가 저장을 끝낸 직후 응답 전에 죽고, 넘김 뒤 사용자가 같은 저장을 다시 누르면 Edge가 키를 몰라 한 벌 더 생길 수 있음 (반대 방향도 같음). 막으려면 Edge `alarm-commit`도 `alarm_commit_apply`를 부르게 해야 함 — 따로 할 일
+- 시험: `tests/db-check.mjs`의 "서버 자동 넘김" 묶음(관찰 · 판정 · RPC · run_job · 끄기 · 견딤), 앱 `src/lib/__tests__/edgeRoutes.test.ts` · `edgeServer.test.ts`
 
 ## 서버 전용 설정 표 (`20261115090000_server_settings.sql`, M7 · 서버 완결점 2-3)
 

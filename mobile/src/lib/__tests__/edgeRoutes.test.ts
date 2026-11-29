@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { breakerOpen, claimServerAttempt, recordServerFailure, recordServerSuccess, resetEdgeRoutes, routeFor, serverBaseUrl } from '../edgeRoutes';
+import { breakerOpen, claimServerAttempt, invalidateRoutes, recordServerFailure, recordServerSuccess, resetEdgeRoutes, routeFor, serverBaseUrl } from '../edgeRoutes';
 
 // 가짜 supabase — 세션(로그인한 사용자) · get_server_routes RPC
 type Rows = { name: string; mode: string }[];
@@ -107,23 +107,46 @@ describe('함수별 길 (routeFor) — 표 get_server_routes()', () => {
     expect(await pending).toBe('edge');
   });
 
-  it('5분 동안은 다시 안 읽고, 5분이 지나면 다시 읽음', async () => {
+  it('1분 동안은 다시 안 읽고, 1분이 지나면 다시 읽음 (서버 자동 넘김 · 복귀가 앱에 닿는 시간)', async () => {
     mockRpc.mockResolvedValue({ data: [{ name: 'place-search', mode: 'server' }], error: null });
     expect(await routeFor('place-search')).toBe('server');
-    await jest.advanceTimersByTimeAsync(4 * 60_000 + 59_000);
+    await jest.advanceTimersByTimeAsync(59_000);
     expect(await routeFor('place-search')).toBe('server');
     expect(mockRpc).toHaveBeenCalledTimes(1);
 
-    mockRpc.mockResolvedValue({ data: [{ name: 'place-search', mode: 'edge' }], error: null }); // 표를 edge로 되돌림
+    mockRpc.mockResolvedValue({ data: [{ name: 'place-search', mode: 'edge' }], error: null }); // 표를 edge로 되돌림(또는 DB가 서버 멈춤으로 봄)
     await jest.advanceTimersByTimeAsync(2_000);
     expect(await routeFor('place-search')).toBe('edge');
     expect(mockRpc).toHaveBeenCalledTimes(2);
   });
 
-  it('5분 뒤 다시 읽다가 실패하면 옛 값도 안 쓰고 edge', async () => {
+  it('캐시를 버리면(invalidateRoutes — 서버가 못 쓸 상태로 답함) 1분 전이어도 다음 호출이 표를 새로 읽음', async () => {
+    mockRpc.mockResolvedValueOnce({ data: [{ name: 'alarm-commit', mode: 'server' }], error: null });
+    expect(await routeFor('alarm-commit')).toBe('server');
+    invalidateRoutes();
+    mockRpc.mockResolvedValueOnce({ data: [{ name: 'alarm-commit', mode: 'edge' }], error: null }); // DB가 서버 멈춤으로 보고 edge를 돌려줌
+    expect(await routeFor('alarm-commit')).toBe('edge');
+    expect(await routeFor('alarm-commit')).toBe('edge'); // 새 값을 1분 동안 씀
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('읽는 중에 캐시를 버려도 그 읽기는 그대로 끝나 캐시를 채움 (두 번 읽지 않음)', async () => {
+    let resolve!: (v: { data: Rows; error: null }) => void;
+    mockRpc.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const first = routeFor('place-search');
+    await jest.advanceTimersByTimeAsync(0);
+    invalidateRoutes();
+    const second = routeFor('place-search');
+    resolve({ data: [{ name: 'place-search', mode: 'server' }], error: null });
+    expect(await Promise.all([first, second])).toEqual(['server', 'server']);
+    expect(await routeFor('place-search')).toBe('server');
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('1분 뒤 다시 읽다가 실패하면 옛 값도 안 쓰고 edge', async () => {
     mockRpc.mockResolvedValueOnce({ data: [{ name: 'place-search', mode: 'server' }], error: null });
     expect(await routeFor('place-search')).toBe('server');
-    await jest.advanceTimersByTimeAsync(5 * 60_000);
+    await jest.advanceTimersByTimeAsync(60_000);
     mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'down' } });
     expect(await routeFor('place-search')).toBe('edge'); // 옛 캐시(server)를 쓰면 안 됨
   });

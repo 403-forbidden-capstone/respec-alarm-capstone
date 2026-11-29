@@ -301,6 +301,35 @@ describe('읽기 함수 자동 대체 — 서버 1번 → Edge 1번', () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
+  it('서버 자동 넘김: 쓰기 함수가 서버를 못 쓸 상태로 실패하면 표 캐시를 버려, DB가 edge로 넘긴 뒤의 다음 저장은 Edge로 감 (같은 호출은 다시 안 보냄)', async () => {
+    mockFetch.mockRejectedValue(new TypeError('Network request failed'));
+    await expect(callEdge('alarm-commit', { a: 1 }, { idempotencyKey: 'key-12345678' })).rejects.toMatchObject({ code: 'NETWORK' });
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+
+    mockRpc.mockResolvedValue({ data: ROUTES.map((r) => ({ ...r, mode: 'edge' })), error: null }); // DB: api down → 사본 있는 함수 전부 edge
+    await expect(callEdge('alarm-commit', { a: 1 }, { idempotencyKey: 'key-12345678' })).resolves.toEqual({ from: 'edge' });
+    expect(mockRpc).toHaveBeenCalledTimes(2); // 1분이 안 지났어도 새로 읽음
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('alarm-commit', { body: { a: 1 }, headers: { 'Idempotency-Key': 'key-12345678' }, timeout: 20_000 });
+  });
+
+  it('서버가 정상으로 거절한 쓰기(4xx)는 표 캐시를 안 버림 (서버는 살아 있음)', async () => {
+    mockFetch.mockResolvedValue(serverError(409, 'CONFLICT'));
+    await expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('서버가 살아나 DB가 다시 server를 돌려주면 1분 안에 서버로 돌아감', async () => {
+    mockRpc.mockResolvedValue({ data: ROUTES.map((r) => ({ ...r, mode: 'edge' })), error: null });
+    await expect(callEdge('alarm-commit', {})).resolves.toEqual({ from: 'edge' });
+    mockRpc.mockResolvedValue({ data: ROUTES, error: null });
+    mockFetch.mockResolvedValue(reply(200, { from: 'server' }));
+    await jest.advanceTimersByTimeAsync(60_000);
+    await expect(callEdge('alarm-commit', {})).resolves.toEqual({ from: 'server' });
+  });
+
   it('쓰기 함수의 retry는 서버에서 그대로 적용 (네트워크 · 시간 초과 · 서버 오류만)', async () => {
     mockFetch.mockRejectedValueOnce(new TypeError('x')).mockResolvedValueOnce(reply(200, { ok: true }));
     await expect(callEdge('alarm-commit', {}, { retry: 1 })).resolves.toEqual({ ok: true });
