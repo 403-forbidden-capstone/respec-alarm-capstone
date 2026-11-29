@@ -14,6 +14,7 @@ const WORKFLOW_FILE = '.github/workflows/server-sync-check.yml';
 const FUNCTIONS = 'supabase/functions';
 const TITLE = '서버 반영 필요';
 const MARKER = '<!-- server-sync-check -->';
+const BOT = 'github-actions[bot]';
 const SERVER_REPO = '403-forbidden-capstone/respec-server';
 
 const loadMap = (root) => JSON.parse(fs.readFileSync(path.join(root, MAP_FILE), 'utf8'));
@@ -66,14 +67,27 @@ function git(root, args) {
   return execFileSync('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-// base..head의 main 줄기 커밋과 바뀐 파일 (오래된 것부터). base가 없거나 못 찾으면 head 커밋 하나만
-function commitsIn(root, base, head) {
-  let range = `${base}..${head}`;
-  let limit = [];
+function exists(root, rev) {
   try {
-    if (!base || /^0+$/.test(base)) throw new Error('no base');
-    git(root, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]);
+    git(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+    return true;
   } catch {
+    return false;
+  }
+}
+
+// base..head의 main 줄기 커밋과 바뀐 파일 (오래된 것부터). base를 안 줬으면(0만 있는 값 포함) head 커밋 하나만.
+// 준 base를 못 찾으면 실패 — 단 onMissing을 주면(push의 강제 push) 알리고 head 커밋 하나만
+function commitsIn(root, base, head, { onMissing } = {}) {
+  const from = (base ?? '').trim();
+  let range = `${from}..${head}`;
+  let limit = [];
+  const none = !from || /^0+$/.test(from);
+  if (none || !exists(root, from)) {
+    if (!none) {
+      if (!onMissing) throw new Error(`시작 커밋을 못 찾음: ${from}`);
+      onMissing(from);
+    }
     range = head;
     limit = ['-1'];
   }
@@ -135,12 +149,13 @@ function renderIssue(picked, repoUrl) {
   ].join('\n');
 }
 
-// 이슈 만들기 · 댓글 달기. 이미 적힌 커밋은 다시 안 적음(다시 돌려도 같음)
+// 이슈 만들기 · 댓글 달기. 열려 있는 이슈에 이미 적힌 커밋은 다시 안 적음
 async function publish({ github, context, core, picked }) {
   const { owner, repo } = context.repo;
   const repoUrl = `${context.serverUrl}/${owner}/${repo}`;
   const open = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', per_page: 100 });
-  const target = open.find((i) => !i.pull_request && (i.body ?? '').startsWith(MARKER)); // 이 워크플로가 만든 이슈 = 본문이 표시로 시작
+  // 이 워크플로가 만든 이슈 = 봇이 열었고 본문이 표시로 시작 (공개 레포라 남이 표시를 베껴 열 수 있음)
+  const target = open.find((i) => !i.pull_request && i.user?.login === BOT && (i.body ?? '').startsWith(MARKER));
   if (!target) {
     const { data } = await github.rest.issues.create({ owner, repo, title: `${TITLE} (${picked[0].sha.slice(0, 8)}부터)`, body: renderIssue(picked, repoUrl) });
     core.info(`#${data.number} 이슈를 만들었어요.`);
@@ -161,9 +176,12 @@ async function serverSyncCheck({ github, context, core, root = process.cwd() }) 
   const manual = context.eventName === 'workflow_dispatch';
   const base = manual ? context.payload.inputs?.base : context.payload.before;
   const head = context.sha;
-  const dryRun = manual && String(context.payload.inputs?.dry_run) !== 'false';
+  const offMain = manual && context.ref !== 'refs/heads/main'; // main에 없는 커밋은 이슈에 올리지 않음
+  const dryRun = manual && (offMain || String(context.payload.inputs?.dry_run) !== 'false');
+  if (offMain) core.warning('main이 아닌 브랜치라 미리 보기만 해요.');
+  const onMissing = manual ? undefined : (from) => core.warning(`이전 커밋 ${from}을 못 찾아 마지막 커밋 하나만 확인해요. 손으로 돌려 base를 지정해 주세요.`);
   const map = loadMap(root);
-  const picked = pick(map, importedByPorted(map, root), commitsIn(root, base, head));
+  const picked = pick(map, importedByPorted(map, root), commitsIn(root, base, head, { onMissing }));
   if (!picked.length) return core.info('서버에 반영할 변경이 없어요.');
   await core.summary.addRaw(renderCommits(picked)).write();
   if (dryRun) {
@@ -206,6 +224,11 @@ function cli(argv) {
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
   const after = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
   if (argv.includes('--check')) {
+    if (argv.includes('--server') && !after('--server')) {
+      console.log('--server 뒤에 서버 레포 경로가 필요해요');
+      process.exitCode = 2;
+      return;
+    }
     const problems = check(root, after('--server'));
     console.log(problems.length ? problems.join('\n') : '짝 표 점검 통과');
     process.exitCode = problems.length ? 1 : 0;
@@ -219,7 +242,15 @@ function cli(argv) {
   }
   const [base, head] = range.split('..');
   const map = loadMap(root);
-  const picked = pick(map, importedByPorted(map, root), commitsIn(root, base, head || 'HEAD'));
+  let commits;
+  try {
+    commits = commitsIn(root, base, head || 'HEAD');
+  } catch (error) {
+    console.log(error.message.split('\n')[0]);
+    process.exitCode = 1;
+    return;
+  }
+  const picked = pick(map, importedByPorted(map, root), commits);
   console.log(picked.length ? renderIssue(picked) : '서버에 반영할 변경이 없어요.');
   console.error(`\n커밋 ${picked.length}개가 걸림`);
 }
