@@ -2124,6 +2124,7 @@ await check('pg_net · pg_cron이 없는 DB에서도 자동 넘김이 적용되�
 // 값은 전부 꺼짐으로 시작 · 키는 목록만 · 값 모양은 Edge 비밀과 같음 · 앱(anon · authenticated)은 읽기 · 쓰기가 모두 막힘
 
 const SETTING_KEYS = [
+  'ai_prompt_active',
   'prepare_ml_allowed_user_ids', 'prepare_ml_codebook_version', 'prepare_ml_enabled',
   'pure_prep_allowed_user_ids', 'pure_prep_apply_enabled',
   'pure_prep_survey_allowed_user_ids', 'pure_prep_survey_enabled',
@@ -2186,6 +2187,26 @@ await check('서버 전용 설정 제약: 모르는 키 · 켜짐이 0 · 1이 �
   await resetSettings();
   return known === true && dup === true && badEnabled.every((r) => r === true) && badIds.every((r) => r === true) && badBook.every((r) => r === true) && okFailed.length === 0
     ? true : { known, dup, badEnabled, badIds, badBook, okFailed };
+});
+
+await check('서버 전용 설정 ai_prompt_active: 비어 있거나 JSON 객체(4000자 이하)만 받고, 객체가 아닌 JSON · JSON이 아닌 글 · 너무 긴 값은 막음', async () => {
+  await svc();
+  const setValue = (v) => q(`update public.server_settings set value = $1 where key = 'ai_prompt_active'`, [v]);
+  const bad = [];
+  for (const v of ['[1]', '"x"', 'null', '1', ' ', '{', 'abc', JSON.stringify({ a: 'x'.repeat(4000) })]) {
+    bad.push(await expectErr(() => setValue(v), /server_settings_value_by_key|invalid input syntax for type json/));
+  }
+  const pin = { name: 'T1.v1.8', commit: 'a'.repeat(40), sha256: 'b'.repeat(64) };
+  const okFailed = [];
+  for (const v of ['{}', JSON.stringify({ T1: pin, T2F: pin, T2: pin, T3: pin, T4: pin, T5: pin, E4: pin }), '']) {
+    try {
+      await setValue(v);
+    } catch (e) {
+      okFailed.push([v, e.message]);
+    }
+  }
+  await resetSettings();
+  return bad.every((r) => r === true) && okFailed.length === 0 ? true : { bad, okFailed };
 });
 
 await check('서버 전용 설정: 값을 바꾸면 updated_at이 지금으로 갱신되고(손으로 못 속임), 바꾸지 않은 줄은 그대로', async () => {
