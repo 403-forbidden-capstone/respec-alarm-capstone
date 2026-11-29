@@ -104,7 +104,7 @@ const AUTH_STUBS = `
 
 // Realtime · pg_cron · Vault · pg_net 흉내 — 마이그레이션이 부르는 이름 · 인자만 실제 Supabase와 같게 만듦
 //   realtime.send(payload, event, topic, private) · realtime.topic() · realtime.messages(extension 칸)
-//   cron.schedule(job_name, schedule, command) · vault.decrypted_secrets(name, decrypted_secret) · net.http_post(url, body, params, headers, timeout_milliseconds)
+//   cron.schedule(job_name, schedule, command) · vault.decrypted_secrets(name, decrypted_secret) · net.http_post(url, body, params, headers, timeout_milliseconds) · net.http_get(url, params, headers, timeout_milliseconds) · net._http_response
 //   불러 간 기록이 realtime.messages · cron.job · net.calls에 남아 아래 검사가 읽음
 const PLATFORM_STUBS = `
   create schema realtime;
@@ -148,6 +148,12 @@ const PLATFORM_STUBS = `
                                 headers jsonb default '{"Content-Type": "application/json"}'::jsonb, timeout_milliseconds integer default 5000)
     returns bigint language sql
     as $$ insert into net.calls (url, headers, body) values (url, headers, body) returning id $$;
+  -- 서버 자동 넘김(20261129120000)의 확인 GET · 응답 표. 실제 pg_net처럼 요청 번호를 돌려주고, 결과는 검사가 net._http_response에 직접 넣음
+  create table net.get_calls (id bigserial primary key, url text, timeout_milliseconds integer);
+  create function net.http_get(url text, params jsonb default '{}'::jsonb, headers jsonb default '{}'::jsonb, timeout_milliseconds integer default 5000)
+    returns bigint language sql
+    as $$ insert into net.get_calls (url, timeout_milliseconds) values (url, timeout_milliseconds) returning id $$;
+  create table net._http_response (id bigint, status_code integer, content_type text, headers jsonb, content text, timed_out boolean, error_msg text, created timestamptz not null default now());
 `;
 
 await db.exec(AUTH_STUBS + PLATFORM_STUBS);
@@ -194,15 +200,16 @@ const MEETING = ['decision_comments', 'decision_votes', 'decision_states'];
 //   briefing_devices = 백그라운드 브리핑 갱신용 기기 키 해시 (#515, briefing-device · alarm-briefing-device · alarm-events-device만 서버 키로) — 아래 "기기 키"에서 따로 확인
 //   server_routes · server_route_users · server_heartbeat = 서버 전환 스위치(M1, 앱은 get_server_routes()로만 읽음) — 아래 "서버 전환 스위치"에서 따로 확인
 //   server_settings = 서버 전용 설정(M7, 예측 켜기 조건 — 서버(service_role)만 읽음) — 아래 "서버 전용 설정 표"에서 따로 확인
+//   server_health · server_health_events = 서버 자동 넘김(E4, 1분마다 DB가 확인한 서버 상태 · 넘김 기록) — 아래 "서버 자동 넘김"에서 따로 확인
 const SERVER_ONLY = ['roll_attempts', 'rate_limit_events', 'friend_links', 'reports', 'push_tickets', 'push_sends', 'team_members', 'prepare_ml_verified_profiles', 'wake_scripts', 'weekly_summaries', 'briefing_devices',
-                     'server_routes', 'server_route_users', 'server_heartbeat', 'server_settings'];
+                     'server_routes', 'server_route_users', 'server_heartbeat', 'server_settings', 'server_health', 'server_health_events'];
 
-await check('모든 public 테이블(앱 39개 — 서버 전용 15개 포함 + 회의 도구 3개)에 RLS가 켜져 있음', async () => {
+await check('모든 public 테이블(앱 41개 — 서버 전용 17개 포함 + 회의 도구 3개)에 RLS가 켜져 있음', async () => {
   const r = await q(`select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
                      where n.nspname = 'public' and c.relkind = 'r' order by 1`);
   const off = r.filter((x) => !x.relrowsecurity).map((x) => x.relname);
   const app = r.filter((x) => !MEETING.includes(x.relname)).length;
-  return app === 39 && r.length === 42 && off.length === 0 ? true : { count: r.length, app, off };
+  return app === 41 && r.length === 44 && off.length === 0 ? true : { count: r.length, app, off };
 });
 
 await check('검증된 ML 프로필: RLS 켜짐, 사용자 접근 차단, 서비스 역할만 접근 허용', async () => {
@@ -1470,10 +1477,11 @@ await check('서버 전용 함수(can_send_push · find_missed_wake_alarms · �
 });
 
 // 배치 (Q5 A) — pg_cron · pg_net은 PGlite에 없어 cron.schedule · net.http_post 흉내로 확인
-await check('배치 예약: wake-check · alarm-roll(반복 다음 회차)을 5분마다 run_job으로 + suggestion-generate(알람 조정 제안, 매일 18:00 KST) run_job primary와 18:15 KST 안전망 run_job safety(M1) + voice-auto-commit(하루 기록 자동 정리, 10분마다 — M1이 안 건드림) + friend-requests-expire(친구 3장, 30일 지난 받은 요청 삭제 — 내용은 friend/ch03.mjs) + friend-records-purge(친구 13장, 매일 새벽 7일 지난 서버 기록 삭제 — 내용은 friend/ch13.mjs) (PGlite에는 pg_cron · pg_net이 없어 확장은 건너뛰고 예약만 흉내에 들어감)', async () => {
+await check('배치 예약: wake-check · alarm-roll(반복 다음 회차)을 5분마다 run_job으로 + suggestion-generate(알람 조정 제안, 매일 18:00 KST) run_job primary와 18:15 KST 안전망 run_job safety(M1) + voice-auto-commit(하루 기록 자동 정리, 10분마다 — M1이 안 건드림) + friend-requests-expire(친구 3장, 30일 지난 받은 요청 삭제 — 내용은 friend/ch03.mjs) + friend-records-purge(친구 13장, 매일 새벽 7일 지난 서버 기록 삭제 — 내용은 friend/ch13.mjs) + server-health(서버 자동 넘김, 1분마다 — 내용은 아래 "서버 자동 넘김") (PGlite에는 pg_cron · pg_net이 없어 확장은 건너뛰고 예약만 흉내에 들어감)', async () => {
   const jobs = await q(`select jobname, schedule, command from cron.job order by jobname`);
   const ext = await q(`select extname from pg_extension where extname in ('pg_cron', 'pg_net')`);
-  return jobs.length === 8 && ext.length === 0 && jobs.some((x) => x.jobname === 'friend-requests-expire')
+  return jobs.length === 9 && ext.length === 0 && jobs.some((x) => x.jobname === 'friend-requests-expire')
+    && jobs.some((x) => x.jobname === 'server-health' && x.schedule === '* * * * *' && x.command === 'select private.check_server_health()')
     && jobs.some((x) => x.jobname === 'suggestion-generate' && x.schedule === '0 9 * * *' && x.command === `select private.run_job('suggestion-generate', 'primary')`)
     && jobs.some((x) => x.jobname === 'suggestion-generate-safety' && x.schedule === '15 9 * * *' && x.command === `select private.run_job('suggestion-generate', 'safety')`)
     && jobs.some((x) => x.jobname === 'voice-auto-commit' && x.schedule === '*/10 * * * *' && x.command === `select private.invoke_edge_function('voice-commit')`)
@@ -1544,7 +1552,7 @@ const withRouteSetup = async (fn) => {
     await q(`delete from vault.decrypted_secrets`);
     await q(`truncate net.calls`);
     await q(`delete from public.server_route_users`);
-    await q(`update public.server_routes set mode = 'edge'`);
+    await q(`update public.server_routes set mode = 'edge', edge_fallback = true`);   // 한 문장으로 — 서버 전용 줄(edge_fallback = false)은 mode만 edge로 못 바꿈
     await q(`update public.server_heartbeat set alive_at = null, last_success_at = null`);
   }
 };
@@ -1786,9 +1794,9 @@ await check('원복 · 다시 적용 SQL(supabase/ops): 원복하면 wake-check 
       const reCall = await calls('wake-check');           // 다시 적용: 건너뜀
       const r = byName(rolled);
       const b = byName(before);
-      const same = ['voice-auto-commit', 'friend-requests-expire', 'friend-records-purge', 'request-keys-purge'].every((n) => r[n] === b[n]);
+      const same = ['voice-auto-commit', 'friend-requests-expire', 'friend-records-purge', 'request-keys-purge', 'server-health'].every((n) => r[n] === b[n]);
       return withM1 === 0 && rolledCall === 1 && reCall === 0
-        && rolled.length === 7 && !('suggestion-generate-safety' in r) && same && JSON.stringify(rolled) === JSON.stringify(rolled2)
+        && rolled.length === 8 && !('suggestion-generate-safety' in r) && same && JSON.stringify(rolled) === JSON.stringify(rolled2)
         && r['wake-check'] === `*/5 * * * * | select private.invoke_edge_function('wake-check')`
         && r['alarm-roll'] === `*/5 * * * * | select private.invoke_edge_function('alarm-roll')`
         && r['suggestion-generate'] === `0 9 * * * | select private.invoke_edge_function('suggestion-generate')`
@@ -1810,6 +1818,299 @@ await check('cron(pg_cron)이 없는 DB에서도 마이그레이션이 적용되
     const [{ r }] = (await bare.query(`select private.run_job('wake-check') as r`)).rows;
     const [{ s }] = (await bare.query(`select private.run_job('suggestion-generate', 'safety') as s`)).rows;
     return n === 9 && r === null && s === null ? true : { n, r, s };
+  } finally {
+    await bare.close();
+  }
+});
+
+
+// ---------------------------------------------------------------------
+// 서버 자동 넘김 (E4 · R3 일부, 11/29) — server_health · server_health_events · server_routes.edge_fallback · check_server_health()
+// ---------------------------------------------------------------------
+// 1분마다 DB가 직접 확인: api = probe_url을 GET(pg_net), scheduler = server_heartbeat.alive_at이 90초 안인지
+// up → down: 최근 5번 중 실패 3번 / down → up: 5번 연속 성공. api가 down이면 get_server_routes()가 Edge 사본이 있는 함수를 edge로,
+// scheduler가 down이면 run_job(poll)이 서버 성공 기록과 상관없이 Edge를 부름
+// pg_net은 PGlite에 없어 net.http_get 흉내(net.get_calls)에 남은 요청 번호로 net._http_response에 결과를 직접 넣고 check_server_health()를 부름
+
+const PROBE_URL = 'https://api.respecalarm.com/health';
+
+// 상태 표 · 기록 · 흉내를 처음 값으로 (스위치 표는 withRouteSetup이 되돌림)
+const resetHealth = async () => {
+  await su();
+  await q(`update public.server_health set enabled = true, state = 'up', recent = '', last_observed_at = null, last_ok_at = null, last_detail = null,
+             changed_at = null, probe_id = null, probe_at = null, probe_url = case when target = 'api' then $1 else null end`, [PROBE_URL]);
+  await q(`delete from public.server_health_events`);
+  await q(`truncate net.get_calls`);
+  await q(`truncate net._http_response`);
+};
+// only = 그 대상만 관찰 (다른 대상의 관찰 · 기록이 섞이지 않게 끔)
+const withHealthSetup = (fn, only = null) => withRouteSetup(async () => {
+  await resetHealth();
+  if (only) await q(`update public.server_health set enabled = false where target <> $1`, [only]);
+  try {
+    return await fn();
+  } finally {
+    await resetHealth();
+  }
+});
+const health = async (target) => { await su(); return (await q(`select * from public.server_health where target = $1`, [target]))[0]; };
+const events = async (target) => { await su(); return q(`select target, from_state, to_state, recent, detail from public.server_health_events where target = $1 order by id`, [target]); };
+
+// 한 회차: 지난 회차가 보낸 확인(probe_id)에 결과를 넣고(o = 200 · f = 503 · t = 시간 초과 · e = 오류(상태 없음) · u = 결과 없음) check를 부름
+const probeOnce = async (kind) => {
+  const h = await health('api');
+  if (h.probe_id != null && kind !== 'u') {
+    const [status, timedOut] = { o: [200, false], f: [503, false], t: [null, true], e: [null, false] }[kind];
+    await q(`insert into net._http_response (id, status_code, timed_out, error_msg) values ($1, $2, $3, $4)`, [h.probe_id, status, timedOut, status ? null : 'x']);
+  }
+  await svc();
+  await q(`select private.check_server_health()`);
+  return health('api');
+};
+// 여러 회차를 이어서 — 첫 회차는 보낸 확인이 없어 관찰 없이 확인만 보냄
+const probeRun = async (kinds) => { await probeOnce('u'); for (const k of kinds) await probeOnce(k); return health('api'); };
+// 스케줄러 한 회차: alive_at을 몇 초 전으로(null = 기록 없음) 두고 check를 부름
+const beatOnce = async (agoSeconds) => {
+  await su();
+  await q(`update public.server_heartbeat set alive_at = case when $1::int is null then null else now() - make_interval(secs => $1::int) end`, [agoSeconds]);
+  await svc();
+  await q(`select private.check_server_health()`);
+  return health('scheduler');
+};
+const routesAs = async (uid) => { await as(uid); return Object.fromEntries((await q(`select * from public.get_server_routes()`)).map((r) => [r.name, r.mode])); };
+const setApi = async (state, extra = {}) => {
+  await su();
+  await q(`update public.server_health set state = $1, enabled = $2, probe_url = $3 where target = 'api'`, [state, extra.enabled ?? true, 'url' in extra ? extra.url : PROBE_URL]);
+};
+
+await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(서버 /health 주소) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 9줄 모두 edge_fallback = true', async () => {
+  const bad = [];
+  for (const t of ['server_health', 'server_health_events']) {
+    const [x] = await q(`select c.relrowsecurity as rls, (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
+      (select bool_or(has_table_privilege(r, c.oid, a)) from unnest(array['anon', 'authenticated']) r, unnest(array['select', 'insert', 'update', 'delete']) a) as app_any,
+      (select bool_and(has_table_privilege('service_role', c.oid, a)) from unnest(array['select', 'insert', 'update', 'delete']) a) as service_all
+      from pg_class c where c.oid = ('public.' || $1)::regclass`, [t]);
+    if (x.rls !== true || x.policies !== 0 || x.app_any !== false || x.service_all !== true) bad.push({ t, x });
+  }
+  await as(A);
+  const read = await expectErr(() => q(`select * from public.server_health`), /permission denied/);
+  const write = await expectErr(() => q(`update public.server_health set state = 'down'`), /permission denied/);
+  const log = await expectErr(() => q(`select * from public.server_health_events`), /permission denied/);
+  await su();
+  const rows = await q(`select target, enabled, probe_url, state, recent, probe_id from public.server_health order by target`);
+  const ev = await q(`select count(*)::int as n from public.server_health_events`);
+  const fb = await q(`select count(*)::int as n, bool_and(edge_fallback) as all_on from public.server_routes`);
+  const want = JSON.stringify([
+    { target: 'api', enabled: true, probe_url: PROBE_URL, state: 'up', recent: '', probe_id: null },
+    { target: 'scheduler', enabled: true, probe_url: null, state: 'up', recent: '', probe_id: null }]);
+  return bad.length === 0 && read === true && write === true && log === true && JSON.stringify(rows) === want && ev[0].n === 0
+    && fb[0].n === 9 && fb[0].all_on === true ? true : { bad, read, write, log, rows, ev, fb };
+});
+
+await check('자동 넘김 제약: Edge 사본 없는 줄(edge_fallback = false)은 server만 · 확인 주소는 api 줄에만, http(s) · 쿼리 · 조각 없이 · 대상 · 상태 · 관찰 모양 · 기록의 상태는 서로 달라야 함', async () => {
+  await svc();
+  const fbEdge = await expectErr(() => q(`insert into public.server_routes (kind, name, mode, edge_fallback) values ('function', 'ai-only', 'edge', false)`), /server_routes_fallback_needs_server/);
+  const fbCanary = await expectErr(() => q(`insert into public.server_routes (kind, name, mode, edge_fallback) values ('function', 'ai-only', 'canary', false)`), /server_routes_fallback_needs_server/);
+  const fbShadow = await expectErr(() => q(`insert into public.server_routes (kind, name, mode, edge_fallback) values ('job', 'ai-only', 'shadow', false)`), /server_routes_fallback_needs_server/);
+  await q(`insert into public.server_routes (kind, name, mode, edge_fallback) values ('function', 'ai-only', 'server', false)`);
+  const backToEdge = await expectErr(() => q(`update public.server_routes set mode = 'edge' where kind = 'function' and name = 'ai-only'`), /server_routes_fallback_needs_server/);
+  await q(`delete from public.server_routes where name = 'ai-only'`);
+  const urlOnScheduler = await expectErr(() => q(`update public.server_health set probe_url = 'https://a.example/health' where target = 'scheduler'`), /server_health_probe_url/);
+  const urlQuery = await expectErr(() => q(`update public.server_health set probe_url = 'https://a.example/health?x=1' where target = 'api'`), /server_health_probe_url/);
+  const urlScheme = await expectErr(() => q(`update public.server_health set probe_url = 'ftp://a.example/health' where target = 'api'`), /server_health_probe_url/);
+  const urlUser = await expectErr(() => q(`update public.server_health set probe_url = 'https://u:p@a.example/health' where target = 'api'`), /server_health_probe_url/);
+  await q(`update public.server_health set probe_url = 'http://host.docker.internal:28000/health' where target = 'api'`);   // 로컬 시험 주소는 됨
+  await q(`update public.server_health set probe_url = $1 where target = 'api'`, [PROBE_URL]);
+  const badTarget = await expectErr(() => q(`insert into public.server_health (target) values ('db')`), /server_health_target/);
+  const badState = await expectErr(() => q(`update public.server_health set state = 'half' where target = 'api'`), /server_health_state/);
+  const badRecent = await expectErr(() => q(`update public.server_health set recent = 'ox' where target = 'api'`), /server_health_recent/);
+  const longRecent = await expectErr(() => q(`update public.server_health set recent = 'ooooooooooo' where target = 'api'`), /server_health_recent/);
+  const sameState = await expectErr(() => q(`insert into public.server_health_events (target, from_state, to_state, recent) values ('api', 'up', 'up', '')`), /server_health_events_states/);
+  return [fbEdge, fbCanary, fbShadow, backToEdge, urlOnScheduler, urlQuery, urlScheme, urlUser, badTarget, badState, badRecent, longRecent, sameState].every((x) => x === true)
+    ? true : { fbEdge, fbCanary, fbShadow, backToEdge, urlOnScheduler, urlQuery, urlScheme, urlUser, badTarget, badState, badRecent, longRecent, sameState };
+});
+
+await check('check_server_health(api): 1분마다 지난 회차의 확인 결과를 읽고(2xx = o · 503 · 시간 초과 · 오류 = f · 결과 없음 = u) 다음 확인을 보냄(probe_url · 5초) — 첫 회차는 관찰 없이 보내기만, 확인 결과의 주소 · 본문은 안 남김', async () => {
+  return withHealthSetup(async () => {
+    const first = await probeOnce('u');
+    const calls1 = await q(`select url, timeout_milliseconds from net.get_calls order by id`);
+    const ok = await probeOnce('o');
+    const f503 = await probeOnce('f');
+    const tout = await probeOnce('t');
+    const err = await probeOnce('e');
+    const none = await probeOnce('u');
+    const calls = await q(`select count(*)::int as n, count(distinct url)::int as urls from net.get_calls`);
+    return first.recent === '' && first.probe_id !== null && first.last_observed_at === null && first.probe_at !== null
+      && calls1.length === 1 && calls1[0].url === PROBE_URL && calls1[0].timeout_milliseconds === 5000
+      && ok.recent === 'o' && ok.last_detail === 'http 200' && ok.last_ok_at !== null && ok.probe_id !== first.probe_id
+      && f503.recent === 'of' && f503.last_detail === 'http 503'
+      && tout.recent === 'off' && tout.last_detail === 'timeout'
+      && err.recent === 'offf' && err.last_detail === 'error' && err.state === 'down'
+      && none.recent === 'offfu' && none.last_detail === 'no-response'
+      && calls[0].n === 6 && calls[0].urls === 1
+      ? true : { first, calls1, ok, f503, tout, err, none, calls };
+  }, 'api');
+});
+
+await check('check_server_health 판정: up → down은 최근 5번 중 실패 3번(한두 번 끊김 · 배포 재시작은 안 넘김, 죽었다 살았다 하는 서버는 잡음), down → up은 5번 연속 성공, 결과 없음(u)은 실패로 안 셈, 바뀔 때만 기록 한 줄 · 관찰은 10개까지만', async () => {
+  return withHealthSetup(async () => {
+    const blips = await probeRun(['o', 'f', 'o', 'f', 'o', 'o', 'f', 'o']);       // 5번 중 실패 최대 2번 → up
+    const blipEvents = (await events('api')).length;
+    await resetHealth();
+    const unknown = await probeRun(['u', 'u', 'u', 'u', 'u', 'u']);              // 확인 응답이 아예 안 옴(pg_net 문제) → 판단 안 함
+    await resetHealth();
+    const flap = await probeRun(['f', 'f', 'o', 'f']);                           // 연속 3번은 아니지만 5번 중 3번 → down
+    const flapEvents = await events('api');
+    const notYet = await probeRun(['o', 'o', 'o', 'o', 'f']);                    // 살아나는 중 한 번 실패 → 아직 down
+    const back = await probeRun(['o', 'o', 'o', 'o', 'o']);                      // 5연속 → up
+    const all = await events('api');
+    return blips.state === 'up' && blips.recent === 'ofofoofo' && blipEvents === 0
+      && unknown.state === 'up' && unknown.recent === 'uuuuuu'
+      && flap.state === 'down' && flapEvents.length === 1
+      && flapEvents[0].target === 'api' && flapEvents[0].from_state === 'up' && flapEvents[0].to_state === 'down' && flapEvents[0].recent === 'ffof' && flapEvents[0].detail === 'http 503'
+      && notYet.state === 'down' && back.state === 'up' && back.recent.length === 10 && back.recent.endsWith('ooooo')
+      && all.length === 2 && all[1].from_state === 'down' && all[1].to_state === 'up' && all[1].detail === 'http 200'
+      && back.changed_at !== null
+      ? true : { blips, blipEvents, unknown, flap, flapEvents, notYet, back, all };
+  }, 'api');
+});
+
+await check('check_server_health(scheduler): 스케줄러 하트비트(alive_at 중 가장 늦은 것)가 90초 안이면 o, 아니면(기록 없음 포함) f — 3번 실패 → down, 5번 연속 성공 → up', async () => {
+  return withHealthSetup(async () => {
+    const fresh = await beatOnce(30);
+    const late = await beatOnce(120);
+    const never = await beatOnce(null);
+    const down = await beatOnce(200);
+    const ev1 = await events('scheduler');
+    for (let i = 0; i < 4; i++) await beatOnce(10);
+    const stillDown = await health('scheduler');
+    const up = await beatOnce(10);
+    const ev2 = await events('scheduler');
+    return fresh.recent === 'o' && fresh.last_detail === 'heartbeat 30s ago' && late.recent === 'of' && late.last_detail === 'heartbeat 120s ago'
+      && never.recent === 'off' && never.last_detail === 'no-heartbeat' && never.state === 'up'
+      && down.state === 'down' && ev1.length === 1 && ev1[0].target === 'scheduler' && ev1[0].to_state === 'down'
+      && stillDown.state === 'down' && up.state === 'up' && ev2.length === 2 && ev2[1].to_state === 'up'
+      ? true : { fresh, late, never, down, ev1, stillDown, up, ev2 };
+  }, 'scheduler');
+});
+
+await check('get_server_routes(): api가 down이면 Edge 사본이 있는 함수는 server · canary 대상이어도 edge, 사본 없는 함수(edge_fallback = false)는 그대로 server · api가 up이거나 자동 넘김이 꺼져 있거나(enabled = false) 확인 주소가 비어 있으면 표 값 그대로 · demo-me 예외는 그대로', async () => {
+  return withHealthSetup(async () => {
+    const DEMO = 'f60d371e-63a5-4fb9-9d92-0743392325ec';
+    await su();
+    await q(`update public.server_routes set mode = 'server' where kind = 'function' and name in ('alarm-commit', 'place-search', 'alarm-suggest')`);
+    await q(`update public.server_routes set mode = 'canary' where kind = 'function' and name = 'appointment-edit'`);
+    await q(`insert into public.server_route_users (name, user_id) values ('appointment-edit', $1)`, [A]);
+    await q(`insert into public.server_routes (kind, name, mode, edge_fallback) values ('function', 'ai-only', 'server', false)`);
+    try {
+      const up = await routesAs(A);
+      await setApi('down');
+      const down = await routesAs(A);
+      const downB = await routesAs(B);
+      const downDemo = await routesAs(DEMO);
+      await setApi('down', { enabled: false });
+      const off = await routesAs(A);
+      await setApi('down', { url: null });
+      const noUrl = await routesAs(A);
+      await setApi('up');
+      const back = await routesAs(A);
+      const wantUp = { 'ai-only': 'server', 'alarm-commit': 'server', 'alarm-roll': 'edge', 'alarm-suggest': 'server', 'appointment-edit': 'server', 'place-reverse': 'edge', 'place-search': 'server' };
+      const wantDown = { 'ai-only': 'server', 'alarm-commit': 'edge', 'alarm-roll': 'edge', 'alarm-suggest': 'edge', 'appointment-edit': 'edge', 'place-reverse': 'edge', 'place-search': 'edge' };
+      const s = JSON.stringify;
+      return s(up) === s(wantUp) && s(down) === s(wantDown) && s(downB) === s(wantDown) && s(downDemo) === s(wantDown)
+        && s(off) === s(wantUp) && s(noUrl) === s(wantUp) && s(back) === s(wantUp)
+        ? true : { up, down, downB, downDemo, off, noUrl, back };
+    } finally {
+      await su();
+      await q(`delete from public.server_routes where name = 'ai-only'`);
+    }
+  });
+});
+
+await check('run_job(자동 넘김): scheduler가 down이면 server 5분 작업은 서버 성공 기록이 방금이어도 Edge를 부름(up이면 건너뜀, 자동 넘김을 끄면 전과 같음) · Edge 사본 없는 작업(edge_fallback = false)은 서버가 멈춰도 poll · safety 모두 안 부름 · primary는 그대로', async () => {
+  return withHealthSetup(async () => {
+    const setSched = async (state, enabled = true) => { await su(); await q(`update public.server_health set state = $1, enabled = $2 where target = 'scheduler'`, [state, enabled]); };
+    const r = {};
+    r.upFresh = await runJob('wake-check', 'poll', 'server', 1);
+    await setSched('down');
+    r.downFresh = await runJob('wake-check', 'poll', 'server', 1);
+    r.downRoll = await runJob('alarm-roll', 'poll', 'server', 1);
+    r.downEdgeMode = await runJob('wake-check', 'poll', 'edge', 1);
+    r.downPrimary = await runJob('suggestion-generate', 'primary', 'server', null);
+    r.downSafetyToday = await runJob('suggestion-generate', 'safety', 'server', 0);
+    await setSched('down', false);
+    r.offFresh = await runJob('wake-check', 'poll', 'server', 1);
+    await setSched('down');
+    await su();
+    await q(`update public.server_routes set mode = 'server', edge_fallback = false where kind = 'job' and name = 'suggestion-generate'`);
+    await q(`update public.server_routes set mode = 'server', edge_fallback = false where kind = 'job' and name = 'alarm-roll'`);
+    try {
+      r.noCopyPoll = await runJob('alarm-roll', 'poll', 'server', null);
+      r.noCopySafety = await runJob('suggestion-generate', 'safety', 'server', null);
+    } finally {
+      await su();
+      await q(`update public.server_routes set edge_fallback = true where kind = 'job'`);
+    }
+    const want = { upFresh: 0, downFresh: 1, downRoll: 1, downEdgeMode: 1, downPrimary: 0, downSafetyToday: 0, offFresh: 0, noCopyPoll: 0, noCopySafety: 0 };
+    return JSON.stringify(r) === JSON.stringify(want) ? true : { r, want };
+  });
+});
+
+await check('check_server_health 견딤: 꺼진 대상은 관찰 · 확인을 안 함 · 확인 보내기가 실패해도(pg_net 없음) 경고만 남기고 그 대상 상태를 안 바꾸고 다른 대상은 계속 · 90일 지난 기록은 지움 · 함수는 service_role만 · search_path가 비어 있음', async () => {
+  return withHealthSetup(async () => {
+    await su();
+    await q(`update public.server_heartbeat set alive_at = now()`);
+    await q(`update public.server_health set enabled = false where target = 'api'`);
+    await svc();
+    await q(`select private.check_server_health()`);
+    const offApi = await health('api');
+    const offCalls = (await q(`select count(*)::int as n from net.get_calls`))[0].n;
+    await su();
+    await q(`update public.server_health set enabled = true where target = 'api'`);
+    await q(`alter function net.http_get(text, jsonb, jsonb, integer) rename to http_get_gone`);
+    let broken, sched;
+    try {
+      await q(`update public.server_heartbeat set alive_at = now()`);
+      await svc();
+      await q(`select private.check_server_health()`);
+      broken = await health('api');
+      sched = await health('scheduler');
+    } finally {
+      await su();
+      await q(`alter function net.http_get_gone(text, jsonb, jsonb, integer) rename to http_get`);
+    }
+    await q(`insert into public.server_health_events (at, target, from_state, to_state, recent) values (now() - interval '91 days', 'api', 'up', 'down', 'fff'), (now() - interval '89 days', 'api', 'down', 'up', 'ooooo')`);
+    await svc();
+    await q(`select private.check_server_health()`);
+    await su();
+    const kept = await q(`select recent from public.server_health_events order by at`);
+    const [p] = await q(`select
+      has_function_privilege('anon', 'private.check_server_health()', 'execute') as c_anon,
+      has_function_privilege('authenticated', 'private.check_server_health()', 'execute') as c_auth,
+      has_function_privilege('service_role', 'private.check_server_health()', 'execute') as c_svc,
+      has_function_privilege('authenticated', 'private.server_down(text)', 'execute') as d_auth,
+      has_function_privilege('service_role', 'private.server_down(text)', 'execute') as d_svc`);
+    const cfg = await q(`select p.proname, p.prosecdef, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                         where n.nspname = 'private' and p.proname in ('check_server_health', 'server_down')`);
+    await as(A);
+    const appCall = await expectErr(() => q(`select private.check_server_health()`), /permission denied/);
+    return offApi.recent === '' && offApi.probe_id === null && offCalls === 0
+      && broken.recent === '' && broken.probe_id === null && sched.recent === 'oo'
+      && kept.length === 1 && kept[0].recent === 'ooooo'
+      && p.c_anon === false && p.c_auth === false && p.c_svc === true && p.d_auth === false && p.d_svc === true && appCall === true
+      && cfg.length === 2 && cfg.every((f) => f.prosecdef && (f.proconfig || []).some((c) => c === 'search_path=""' || c === 'search_path='))
+      ? true : { offApi, offCalls, broken, sched, kept, p, appCall, cfg };
+  });
+});
+
+await check('pg_net · pg_cron이 없는 DB에서도 자동 넘김이 적용되고 check_server_health가 오류 없이 돎 (api는 경고만 · scheduler는 관찰)', async () => {
+  const bare = new PGlite();
+  try {
+    await bare.exec(AUTH_STUBS);
+    for (const f of readdirSync(MIG_DIR).filter((x) => x.endsWith('.sql')).sort()) await bare.exec(readFileSync(join(MIG_DIR, f), 'utf8'));
+    await bare.query(`select private.check_server_health()`);
+    const rows = (await bare.query(`select target, recent, probe_id from public.server_health order by target`)).rows;
+    return rows.length === 2 && rows[0].recent === '' && rows[0].probe_id === null && rows[1].recent === 'f' ? true : rows;
   } finally {
     await bare.close();
   }

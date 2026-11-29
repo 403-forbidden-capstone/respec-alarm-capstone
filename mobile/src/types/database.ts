@@ -639,6 +639,32 @@ isOneToOne: false
       referencedColumns: ["user_id"]
     }
                   ]
+                },"server_health": {
+                  Row: {
+                    "changed_at": string | null,"enabled": boolean,"last_detail": string | null,"last_observed_at": string | null,"last_ok_at": string | null,"probe_at": string | null,"probe_id": number | null,"probe_url": string | null,"recent": string,"state": string,"target": string,"updated_at": string
+                  }
+                  Insert: {
+                    "changed_at"?: string | null,"enabled"?: boolean,"last_detail"?: string | null,"last_observed_at"?: string | null,"last_ok_at"?: string | null,"probe_at"?: string | null,"probe_id"?: number | null,"probe_url"?: string | null,"recent"?: string,"state"?: string,"target": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "changed_at"?: string | null,"enabled"?: boolean,"last_detail"?: string | null,"last_observed_at"?: string | null,"last_ok_at"?: string | null,"probe_at"?: string | null,"probe_id"?: number | null,"probe_url"?: string | null,"recent"?: string,"state"?: string,"target"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"server_health_events": {
+                  Row: {
+                    "at": string,"detail": string | null,"from_state": string,"id": number,"recent": string,"target": string,"to_state": string
+                  }
+                  Insert: {
+                    "at"?: string,"detail"?: string | null,"from_state": string,"id"?: never,"recent": string,"target": string,"to_state": string
+                  }
+                  Update: {
+                    "at"?: string,"detail"?: string | null,"from_state"?: string,"id"?: never,"recent"?: string,"target"?: string,"to_state"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"server_heartbeat": {
                   Row: {
                     "alive_at": string | null,"job_name": string,"last_success_at": string | null
@@ -679,13 +705,13 @@ isOneToOne: false
                   ]
                 },"server_routes": {
                   Row: {
-                    "kind": string,"mode": string,"name": string,"updated_at": string
+                    "edge_fallback": boolean,"kind": string,"mode": string,"name": string,"updated_at": string
                   }
                   Insert: {
-                    "kind": string,"mode"?: string,"name": string,"updated_at"?: string
+                    "edge_fallback"?: boolean,"kind": string,"mode"?: string,"name": string,"updated_at"?: string
                   }
                   Update: {
-                    "kind"?: string,"mode"?: string,"name"?: string,"updated_at"?: string
+                    "edge_fallback"?: boolean,"kind"?: string,"mode"?: string,"name"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     
