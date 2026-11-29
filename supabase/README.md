@@ -85,8 +85,8 @@ update public.server_routes set mode = 'shadow' where kind = 'job' and name = 'w
 update public.server_routes set mode = 'server' where kind = 'job' and name = 'wake-check';
 update public.server_routes set mode = 'edge'   where kind = 'job' and name = 'wake-check';
 
--- 전부 Edge로 (급할 때)
-update public.server_routes set mode = 'edge' where mode <> 'edge';
+-- 전부 Edge로 (급할 때). Edge 사본이 없는 줄(edge_fallback = false, 20261129120000)은 edge로 못 돌려서 빼야 함 — 안 빼면 update 전체가 실패
+update public.server_routes set mode = 'edge' where mode <> 'edge' and edge_fallback;
 ```
 
 **앱이 표를 쓰는 법** (M2, `mobile/src/lib/edge.ts` · `edgeRoutes.ts` — 앱 JS는 서버 함수를 `callEdge()` 한 곳으로만 부름. 예외 둘: 폰 네이티브가 같은 기기 키로 Edge `alarm-briefing-device`(새벽 브리핑 갱신) · `alarm-events-device`(알림 버튼 · 자동 기상 판정을 앱 없이 올림)를 직접 부르는 길(`lib/alarmSync/briefingDevice.ts`, 이 스위치 · 표를 안 거침. 기록 올리는 함수 주소는 키에 담긴 `alarm-briefing-device` 주소의 끝만 바꿔 Kotlin `DeviceUploadRules.eventsUrl`이 만듦)과 개발 빌드의 로컬 Live 토큰 서버)
@@ -117,7 +117,7 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 
 **원복** — 적용 뒤 30분 안에 `net._http_response`에 `wake-check` · `alarm-roll` 200이 안 보이면 (서버_완결점 10절), SQL 편집기에 `ops/server-switch-rollback.sql`을 통째로 붙여 실행함. `wake-check` · `alarm-roll` · `suggestion-generate`의 예약 명령을 M1 이전 모양(`private.invoke_edge_function(이름)`)으로 되돌리고 `suggestion-generate-safety`를 지움 (여러 번 실행해도 같음). 끝에 `cron.job` 목록을 보여 주니 `username`이 같은 이름으로 두 줄인지 확인함. 표 · 함수는 추가만 한 것이라 그대로 둠. 다시 적용은 `ops/server-switch-reapply.sql`. 두 파일은 `tests/db-check.mjs`가 실제로 돌려서 "원복하면 옛 명령 · 다시 적용하면 마이그레이션과 같은 목록"을 확인함.
 
-- 서버 스케줄러가 실제로 도는 중에 원복하면(작업 줄이 `shadow` · `server`) pg_cron이 Edge를 부르는 동안 서버도 같은 일을 함 (기록 · 푸시는 한 번만 남아 안전하지만 낭비) → 원복 전에 `update public.server_routes set mode = 'edge' where mode <> 'edge';`를 먼저 실행함
+- 서버 스케줄러가 실제로 도는 중에 원복하면(작업 줄이 `shadow` · `server`) pg_cron이 Edge를 부르는 동안 서버도 같은 일을 함 (기록 · 푸시는 한 번만 남아 안전하지만 낭비) → 원복 전에 `update public.server_routes set mode = 'edge' where mode <> 'edge' and edge_fallback;`를 먼저 실행함
 - `suggestion-generate`를 `edge` → `server`로 바꾸는 일은 18:00 ~ 18:15 KST 사이를 피함 (그날 Edge가 두 번 돌 수 있음. 제안 유일 인덱스로 둘째는 0건이라 안전)
 
 ## 서버 자동 넘김 (`20261129120000_server_auto_failover.sql`, 완결점 E4 · R3 일부)
@@ -140,11 +140,13 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 | 확인 대상 | 앱 함수 = 서버 `/health`를 DB가 직접 GET, 예약 작업 = 스케줄러 하트비트 | 하트비트는 `scheduler` 컨테이너가 씀 — api 컨테이너 · nginx · 인증서가 죽어도 하트비트는 멀쩡할 수 있고, 스케줄러만 죽어도 api는 멀쩡함 |
 | 끊김 | 5번 중 3번 실패 (약 3 ~ 4분) | 배포 재시작(api 시작 대기 20초) · 한 번 끊김으로는 안 넘김. "연속 3번"이면 죽었다 살았다 하는 컨테이너(f f o f f o …)를 못 잡음 |
 | 복귀 | 5번 연속 성공 (약 5 ~ 6분) | 살아난 직후 다시 죽는 경우 왔다 갔다 하지 않게. 돌아가는 게 늦어도 그동안 Edge가 일함 |
-| 앱 캐시 | 1분 (전 5분) + 서버를 못 쓰는 응답 뒤 바로 버림 | 넘김 · 복귀가 앱에 닿는 시간. 표는 호출이 있을 때만 읽어 한 사람당 많아야 1분에 1번 |
-| 쓰기 | 다음 호출부터 Edge (같은 호출을 Edge로 다시 보내지는 않음) | 요청 키(`Idempotency-Key`)는 서버(`alarm_commit_apply`)만 읽고 Edge는 무시 → 응답을 잃은 저장을 Edge로 다시 보내면 두 벌이 될 수 있음 |
+| 앱 캐시 | 1분 (전 5분) + 서버를 못 쓰는 응답 뒤 바로 버림 | 넘김 · 복귀가 앱에 닿는 시간. 표는 호출이 있을 때만 읽음 — 한 사람당 평소 1분에 1번 + 서버를 못 쓰는 응답마다 1번 |
+| 쓰기 | 다음 호출부터 Edge (같은 호출을 Edge로 다시 보내지는 않음). 서버로 보냈던 요청 키를 다시 보낼 때 표를 **못 읽어서** edge가 된 것이면 Edge로 안 보내고 `NETWORK` | 요청 키(`Idempotency-Key`)는 서버(`alarm_commit_apply`)만 읽고 Edge는 무시 → 응답을 잃은 저장을 Edge로 다시 보내면 두 벌이 될 수 있음. DB가 넘겼다고 답한 경우만 Edge로 |
 | DB가 멈춤(11/21) | 할 것 없음 | 확인도 DB 안의 pg_cron이 돌려 DB가 멈춘 동안은 관찰이 없음(거짓 넘김이 안 쌓임). 그동안 앱은 RPC를 못 읽어 원래 규칙대로 전부 `edge` — Edge도 DB를 못 써서 결과는 같음 |
 
 - 끄기 · 주소 바꾸기 · 서버 전용 함수 넣기 SQL은 `ops/server-failover.sql`. `enabled = false`면 관찰을 멈추고 RPC · `run_job`이 상태를 안 봄 = 이 파일 이전 동작
+- 막는 범위 = 서버에 **못 닿음**(EC2 · 컨테이너 · nginx · 인증서). `/health`는 프로세스만 봐서, 서버는 닿는데 토큰 확인 불가(`AUTH_UNAVAILABLE`) · 서버 → DB 끊김 같은 경우는 넘기지 않음 — 그때는 지금처럼 표를 `edge`로
+- 로컬 스택도 마이그레이션대로 운영 `https://api.respecalarm.com/health`를 1분마다 부르고 그 결과를 따름 → 로컬에서 시험할 때는 `probe_url`을 로컬 api(예: `http://host.docker.internal:28000/health`)로 바꾸거나 `enabled = false`
 - 남는 빈틈: 서버가 저장을 끝낸 직후 응답 전에 죽고, 넘김 뒤 사용자가 같은 저장을 다시 누르면 Edge가 키를 몰라 한 벌 더 생길 수 있음 (반대 방향도 같음). 막으려면 Edge `alarm-commit`도 `alarm_commit_apply`를 부르게 해야 함 — 따로 할 일
 - 시험: `tests/db-check.mjs`의 "서버 자동 넘김" 묶음(관찰 · 판정 · RPC · run_job · 끄기 · 견딤), 앱 `src/lib/__tests__/edgeRoutes.test.ts` · `edgeServer.test.ts`
 

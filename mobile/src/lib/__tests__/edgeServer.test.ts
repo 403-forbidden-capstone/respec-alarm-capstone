@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 
 import { FunctionsFetchError } from '@supabase/supabase-js';
 
-import { callEdge, EDGE_MESSAGES, READ_FUNCTIONS } from '../edge';
+import { callEdge, EDGE_MESSAGES, READ_FUNCTIONS, resetServerKeys } from '../edge';
 import { breakerOpen, resetEdgeRoutes } from '../edgeRoutes';
 
 // callEdge가 표가 server라고 한 함수를 우리 서버(fetch)로 부르는 길 — 표 읽기는 진짜 edgeRoutes, supabase만 가짜
@@ -60,6 +60,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   for (const m of [mockInvoke, mockGetSession, mockRefresh, mockRpc, mockFetch]) m.mockReset();
   resetEdgeRoutes();
+  resetServerKeys();
   process.env.EXPO_PUBLIC_API_BASE_URL = BASE;
   global.fetch = mockFetch as unknown as typeof fetch;
   mockGetSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' }, access_token: 'token-1' } } });
@@ -312,6 +313,44 @@ describe('읽기 함수 자동 대체 — 서버 1번 → Edge 1번', () => {
     expect(mockRpc).toHaveBeenCalledTimes(2); // 1분이 안 지났어도 새로 읽음
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockInvoke).toHaveBeenCalledWith('alarm-commit', { body: { a: 1 }, headers: { 'Idempotency-Key': 'key-12345678' }, timeout: 20_000 });
+  });
+
+  it('서버로 보냈던 요청 키를 다시 보낼 때 표를 못 읽으면 Edge로 안 보내고 NETWORK (Edge는 키를 몰라 서버가 이미 저장했으면 두 벌이 됨)', async () => {
+    neverResponds();
+    const sent = callEdge('alarm-commit', { a: 1 }, { idempotencyKey: 'key-12345678', timeoutMs: 1_000 });
+    const sentDone = expect(sent).rejects.toMatchObject({ code: 'TIMEOUT' }); // 서버가 저장했는지 모름
+    await jest.advanceTimersByTimeAsync(1_000);
+    await sentDone;
+
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'weak network' } }); // 다시 누름 → 표를 새로 읽다 실패 → 안전 쪽 edge
+    await expect(callEdge('alarm-commit', { a: 1 }, { idempotencyKey: 'key-12345678' })).rejects.toMatchObject({ code: 'NETWORK' });
+    expect(mockInvoke).not.toHaveBeenCalled();
+
+    await expect(callEdge('alarm-commit', { a: 2 }, { idempotencyKey: 'key-other-0001' })).resolves.toEqual({ from: 'edge' }); // 서버로 보낸 적 없는 새 저장은 그대로 Edge
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(30_000); // 실패 결과 30초가 지나 표를 다시 읽음 — 이번엔 DB가 edge라고 답함(서버 멈춤)
+    mockRpc.mockResolvedValue({ data: ROUTES.map((r) => ({ ...r, mode: 'edge' })), error: null });
+    await expect(callEdge('alarm-commit', { a: 1 }, { idempotencyKey: 'key-12345678' })).resolves.toEqual({ from: 'edge' });
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('서버로 보냈던 키도 10분이 지나면 기억하지 않음 (앱의 요청 키도 10분 뒤 새로 만듦)', async () => {
+    mockFetch.mockRejectedValue(new TypeError('x'));
+    await expect(callEdge('alarm-commit', {}, { idempotencyKey: 'key-12345678' })).rejects.toMatchObject({ code: 'NETWORK' });
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'down' } });
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    await expect(callEdge('alarm-commit', {}, { idempotencyKey: 'key-12345678' })).resolves.toEqual({ from: 'edge' });
+  });
+
+  it('읽기 함수도 서버를 못 쓰면 같은 호출은 Edge로 한 번 더, 다음 호출은 표를 새로 읽음', async () => {
+    mockFetch.mockRejectedValue(new TypeError('x'));
+    await expect(callEdge('place-search', { query: 'x' })).resolves.toEqual({ from: 'edge' });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    mockRpc.mockResolvedValue({ data: ROUTES.map((r) => ({ ...r, mode: 'edge' })), error: null });
+    await expect(callEdge('place-search', { query: 'x' })).resolves.toEqual({ from: 'edge' });
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenCalledTimes(1); // 표가 edge라 서버는 안 감
   });
 
   it('서버가 정상으로 거절한 쓰기(4xx)는 표 캐시를 안 버림 (서버는 살아 있음)', async () => {

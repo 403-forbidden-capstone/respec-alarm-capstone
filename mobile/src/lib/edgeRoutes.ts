@@ -13,8 +13,10 @@
 //
 // 서버 자동 넘김 (E4, 20261129120000_server_auto_failover.sql): DB가 1분마다 서버 /health를 확인해 멈췄다고 보면(5번 중 3번 실패)
 //   get_server_routes()가 Edge 사본이 있는 함수를 edge로 돌려줌 → 앱은 표를 다시 읽는 순간 Edge로 감. 살아나면(5번 연속 성공) 다시 server
-//   · 캐시 1분(전 5분): 넘김 · 복귀가 앱에 닿는 시간. 표는 호출이 있을 때만 읽으므로(주기 조회 없음) 쓰는 사람 한 명당 많아야 1분에 1번
+//   · 캐시 1분(전 5분): 넘김 · 복귀가 앱에 닿는 시간. 표는 호출이 있을 때만 읽음(주기 조회 없음) — 한 사람당 평소 1분에 1번 + 서버를 못 쓰는 응답마다 1번
 //   · 서버를 못 쓰는 응답(serverUnusable)을 받으면 캐시를 버림(invalidateRoutes) → 다음 호출은 표를 새로 읽음 = DB가 넘겼으면 바로 Edge
+//   · routeDecision은 edge가 "표가 그렇게 답함"인지 "표를 못 읽어서"인지도 알려 줌(fromTable) — edge.ts가 서버로 보냈던 요청 키를
+//     표를 못 읽은 채 Edge로 다시 보내지 않게 (Edge는 요청 키를 몰라 두 벌이 될 수 있음)
 //
 // 차단기: 서버가 연속 3번 못 쓸 상태(edge.ts의 serverUnusable: 네트워크 · 시간 초과 · 서버 오류 · 서버 설정 안 됨 · AUTH_UNAVAILABLE, 읽기 함수는 경로 없음 404 · 405도)로
 //   답하면 5분 동안 읽기 함수는 서버를 건너뛰고 바로 Edge. 5분이 지나면 **한 건만** 서버로 시험해 보내고(나머지는 그 결과가 나올 때까지 Edge),
@@ -85,12 +87,20 @@ async function loadRoutes(userId: string): Promise<RouteCache> {
   }
 }
 
+// fromTable = 이 값이 표(get_server_routes)의 답인지. false = 표를 못 읽어서(오류 · 시간 초과 · 예외) 안전 쪽으로 edge로 본 것
+// 서버 주소가 없거나 로그인이 없으면 서버를 쓸 수 없는 상태라 true로 봄 (서버로 보낸 요청이 있을 수 없거나, Edge도 토큰이 없어 같은 결과)
+export type RouteDecision = { mode: RouteMode; fromTable: boolean };
+
 export async function routeFor(name: string): Promise<RouteMode> {
-  if (!serverBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL)) return 'edge';
+  return (await routeDecision(name)).mode;
+}
+
+export async function routeDecision(name: string): Promise<RouteDecision> {
+  if (!serverBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL)) return { mode: 'edge', fromTable: true };
   try {
     const { data } = await supabase.auth.getSession();
     const userId = data.session?.user?.id;
-    if (!userId) return 'edge';
+    if (!userId) return { mode: 'edge', fromTable: true };
     let current = cache;
     if (!current || current.userId !== userId || Date.now() - current.at >= current.ttl) {
       if (!loading || loading.userId !== userId) {
@@ -107,9 +117,9 @@ export async function routeFor(name: string): Promise<RouteMode> {
       }
       current = await loading.promise; // 동시에 여러 호출이 와도 표는 한 번만 읽음
     }
-    return current.modes.get(name) ?? 'edge';
+    return { mode: current.modes.get(name) ?? 'edge', fromTable: current.ttl === ROUTES_TTL_MS };
   } catch {
-    return 'edge';
+    return { mode: 'edge', fromTable: false };
   }
 }
 

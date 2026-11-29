@@ -14,12 +14,13 @@ select jobname, schedule, command, active from cron.job where jobname = 'server-
 -- ② 자동 넘김 끄기 (= 이 기능 이전 동작: 표 값 그대로). 상태 · 기록은 남음
 -- update public.server_health set enabled = false;
 -- update public.server_health set enabled = false where target = 'api';        -- 앱 함수 넘김만 끄기
--- 다시 켜기 — 끌 때 down이었으면 켜자마자 넘김이 다시 먹으므로, 지금 서버가 살아 있으면 관찰을 처음부터 시작
--- update public.server_health set enabled = true, state = 'up', recent = '' ;
+-- 다시 켜기 — 끌 때 down이었으면 켜자마자 넘김이 다시 먹으므로, 지금 서버가 살아 있으면 관찰을 처음부터 시작 (남은 확인 요청 번호도 지움 — 옛 응답을 읽지 않게)
+-- update public.server_health set enabled = true, state = 'up', recent = '', probe_id = null, probe_at = null;
 
 
 -- ③ 확인 주소 바꾸기 (서버 주소가 바뀌면 앱 빌드의 EXPO_PUBLIC_API_BASE_URL과 같은 서버의 /health로). 비우면 api는 관찰 안 함(= api 넘김 꺼짐)
--- update public.server_health set probe_url = 'https://api.respecalarm.com/health' where target = 'api';
+-- 주소를 다시 넣을 때도 관찰을 처음부터 (주소를 비우기 전 down이었으면 넣자마자 넘김이 다시 먹음)
+-- update public.server_health set probe_url = 'https://api.respecalarm.com/health', state = 'up', recent = '', probe_id = null, probe_at = null where target = 'api';
 
 
 -- ④ 서버에만 있는 함수 넣기 (Edge 사본 없음 — 넘기지 않음, mode는 server만 됨)

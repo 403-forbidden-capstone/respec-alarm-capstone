@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { breakerOpen, claimServerAttempt, invalidateRoutes, recordServerFailure, recordServerSuccess, resetEdgeRoutes, routeFor, serverBaseUrl } from '../edgeRoutes';
+import { breakerOpen, claimServerAttempt, invalidateRoutes, recordServerFailure, recordServerSuccess, resetEdgeRoutes, routeDecision, routeFor, serverBaseUrl } from '../edgeRoutes';
 
 // 가짜 supabase — 세션(로그인한 사용자) · get_server_routes RPC
 type Rows = { name: string; mode: string }[];
@@ -128,6 +128,27 @@ describe('함수별 길 (routeFor) — 표 get_server_routes()', () => {
     expect(await routeFor('alarm-commit')).toBe('edge');
     expect(await routeFor('alarm-commit')).toBe('edge'); // 새 값을 1분 동안 씀
     expect(mockRpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('routeDecision: 표가 답한 값이면 fromTable = true, 표를 못 읽어 edge로 본 것이면 false, 서버를 쓸 수 없는 상태(주소 · 로그인 없음)는 true', async () => {
+    mockRpc.mockResolvedValueOnce({ data: [{ name: 'alarm-commit', mode: 'edge' }], error: null });
+    expect(await routeDecision('alarm-commit')).toEqual({ mode: 'edge', fromTable: true });
+    resetEdgeRoutes();
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'down' } });
+    expect(await routeDecision('alarm-commit')).toEqual({ mode: 'edge', fromTable: false });
+    expect(await routeDecision('alarm-commit')).toEqual({ mode: 'edge', fromTable: false }); // 실패 결과를 30초 쓰는 동안도
+    resetEdgeRoutes();
+    mockRpc.mockReturnValueOnce(new Promise(() => {}));
+    const slow = routeDecision('alarm-commit');
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(await slow).toEqual({ mode: 'edge', fromTable: false });
+    resetEdgeRoutes();
+    mockGetSession.mockRejectedValueOnce(new Error('세션 읽기 실패'));
+    expect(await routeDecision('alarm-commit')).toEqual({ mode: 'edge', fromTable: false });
+    mockGetSession.mockResolvedValueOnce({ data: { session: null } });
+    expect(await routeDecision('alarm-commit')).toEqual({ mode: 'edge', fromTable: true });
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    expect(await routeDecision('alarm-commit')).toEqual({ mode: 'edge', fromTable: true });
   });
 
   it('읽는 중에 캐시를 버려도 그 읽기는 그대로 끝나 캐시를 채움 (두 번 읽지 않음)', async () => {

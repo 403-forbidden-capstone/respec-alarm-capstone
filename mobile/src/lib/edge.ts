@@ -10,12 +10,14 @@
 //   supabase.functions.invoke는 2xx가 아니면 FunctionsHttpError를 돌려주고, 응답(Response)은 error.context에 있음 → context.json()으로 읽음
 //   네트워크 실패는 FunctionsFetchError, Supabase 중계 쪽 실패는 FunctionsRelayError
 //
-// 중복 막는 키: 옵션 idempotencyKey를 주면 헤더 Idempotency-Key로 보냄 (CORS는 허용). 서버가 아직 안 읽음 — 읽게 되면 쓰기 호출(alarm-commit)이 같은 키로 재전송해도 한 번만 저장됨
+// 중복 막는 키: 옵션 idempotencyKey를 주면 헤더 Idempotency-Key로 보냄 (CORS는 허용). 우리 서버만 읽음(alarm_commit_apply — 같은 키로 재전송해도 한 번만 저장), Edge는 무시
 //
 // 서버 전환 스위치 (M2, 완결점 1-9) — 함수마다 길이 둘: Edge(위 방식) / 우리 서버(FastAPI)
 //   · 길은 DB 표 server_routes가 정함 (edgeRoutes.ts: get_server_routes() 1분 캐시, 못 읽으면 전부 edge). EXPO_PUBLIC_API_BASE_URL이 없거나 https가 아니면 표를 묻지도 않고 Edge
 //   · 서버가 멈추면 DB가 알아서 표 값 대신 edge를 돌려줌(서버 자동 넘김 E4). 서버를 못 쓰는 응답을 받으면 표 캐시를 버려 다음 호출이 새로 읽음 —
 //     쓰기 함수도 다음 호출부터는 Edge로 감. 같은 호출을 Edge로 다시 보내지는 않음(아래 "쓰기 함수는 …")
+//   · 서버로 보냈던 요청 키(10분 기억)를 다시 보낼 때, 표를 **못 읽어서** edge가 된 것이면 Edge로 보내지 않고 NETWORK — Edge는 키를 몰라
+//     서버가 이미 저장했으면 두 벌이 됨. 표(DB)가 edge라고 답했을 때만 Edge로 (서버가 멈춘 경우 — 남는 빈틈은 supabase/README.md "서버 자동 넘김")
 //   · server면 POST {EXPO_PUBLIC_API_BASE_URL}/fn/<이름> — 본문 · 응답 · 오류 모양은 Edge와 같음. 로그인 토큰은 호출마다 읽어 Authorization으로 싣고,
 //     401이면 refreshSession 뒤 한 번만 다시. 시간 초과(AbortController, 폰에서는 취소 오류의 name이 달라 "우리가 취소했는지"로 판정) → TIMEOUT, 서버에 못 닿음 → NETWORK
 //     JSON이 아닌 본문(우리 서버 앞단 nginx)은 상태로 판정 — 단 웹에서는 nginx가 만든 오류에 CORS 헤더가 없으면 브라우저가 응답을 못 읽어 NETWORK으로 보임(폰은 읽힘)
@@ -28,7 +30,7 @@
 import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js';
 import { ERROR_STATUS, type ErrorCode } from '@shared/errors.ts';
 
-import { claimServerAttempt, invalidateRoutes, recordServerFailure, recordServerSuccess, routeFor, serverBaseUrl } from './edgeRoutes';
+import { claimServerAttempt, invalidateRoutes, recordServerFailure, recordServerSuccess, routeDecision, serverBaseUrl } from './edgeRoutes';
 import { UserError } from './errors';
 import { supabase } from './supabase';
 
@@ -167,7 +169,7 @@ export async function toEdgeError(error: unknown): Promise<EdgeError> {
 }
 
 export type EdgeOptions = {
-  idempotencyKey?: string; // 같은 키로 다시 보내도 한 번만 처리되게 (서버가 읽게 되면). 쓰기 호출은 한 번 만들어 재시도에도 같은 키를 씀
+  idempotencyKey?: string; // 같은 키로 다시 보내도 한 번만 처리되게 (우리 서버만 읽음). 쓰기 호출은 한 번 만들어 재시도에도 같은 키를 씀
   timeoutMs?: number; // 기본 20초
   retry?: number; // 네트워크 · 시간 초과 · 서버 오류(INTERNAL)일 때 다시 해 볼 횟수. 기본 0 — 읽기(alarm-suggest · place-search)에만 쓰고, 쓰기는 서버가 중복 키를 읽기 전엔 쓰지 않음
 };
@@ -191,9 +193,33 @@ const warn = (message: string) => {
   if (__DEV__) console.warn(message);
 };
 
+// 서버로 보낸 요청 키 — 표를 못 읽은 채 같은 키를 Edge로 다시 보내지 않으려고 기억함 (commitKey.ts의 키 수명 10분과 같게, 메모리에만)
+const SERVER_KEY_TTL_MS = 10 * 60_000;
+const MAX_SERVER_KEYS = 50;
+const serverKeys = new Map<string, number>();
+
+function rememberServerKey(key: string): void {
+  serverKeys.delete(key);
+  serverKeys.set(key, Date.now());
+  if (serverKeys.size > MAX_SERVER_KEYS) serverKeys.delete(serverKeys.keys().next().value as string);
+}
+
+function sentToServer(key: string): boolean {
+  const at = serverKeys.get(key);
+  return at != null && Date.now() - at < SERVER_KEY_TTL_MS;
+}
+
+// 시험 때 상태를 처음으로
+export function resetServerKeys(): void {
+  serverKeys.clear();
+}
+
 // 앱은 이 함수 하나로만 서버 함수를 부름 — 표(edgeRoutes.ts)가 server라고 한 함수는 우리 서버로, 아니면 Edge로
 export async function callEdge<T>(name: string, body?: Record<string, unknown>, options: EdgeOptions = {}): Promise<T> {
-  if ((await routeFor(name)) === 'server') return callServer<T>(name, body, options);
+  const route = await routeDecision(name);
+  if (route.mode === 'server') return callServer<T>(name, body, options);
+  // 표를 못 읽어 edge로 본 것인데 이 요청 키는 서버로 보낸 적이 있음 → 서버가 이미 저장했을 수 있어 Edge로 안 보냄 (다시 누르면 표를 새로 읽음)
+  if (!route.fromTable && options.idempotencyKey && sentToServer(options.idempotencyKey)) throw new EdgeError('NETWORK');
   return callEdgeFunction<T>(name, body, options);
 }
 
@@ -205,6 +231,7 @@ async function callServer<T>(name: string, body: Record<string, unknown> | undef
 
   const timeoutMs = read ? Math.min(options.timeoutMs ?? SERVER_READ_TIMEOUT_MS, SERVER_READ_TIMEOUT_MS) : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const attempts = read ? 1 : 1 + Math.max(0, options.retry ?? 0); // 읽기 함수: 서버 1번 → (실패하면) Edge 1번으로 끝
+  if (options.idempotencyKey) rememberServerKey(options.idempotencyKey);
   let last: EdgeError | null = null;
   for (let i = 0; i < attempts; i++) {
     try {

@@ -1552,7 +1552,7 @@ const withRouteSetup = async (fn) => {
     await q(`delete from vault.decrypted_secrets`);
     await q(`truncate net.calls`);
     await q(`delete from public.server_route_users`);
-    await q(`update public.server_routes set mode = 'edge'`);
+    await q(`update public.server_routes set mode = 'edge', edge_fallback = true`);   // 한 문장으로 — 서버 전용 줄(edge_fallback = false)은 mode만 edge로 못 바꿈
     await q(`update public.server_heartbeat set alive_at = null, last_success_at = null`);
   }
 };
