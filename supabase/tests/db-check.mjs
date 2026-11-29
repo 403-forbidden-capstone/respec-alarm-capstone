@@ -1477,14 +1477,14 @@ await check('서버 전용 함수(can_send_push · find_missed_wake_alarms · �
 });
 
 // 배치 (Q5 A) — pg_cron · pg_net은 PGlite에 없어 cron.schedule · net.http_post 흉내로 확인
-await check('배치 예약: wake-check · alarm-roll(반복 다음 회차)을 5분마다 run_job으로 + suggestion-generate(알람 조정 제안, 매일 18:00 KST) run_job primary와 18:15 KST 안전망 run_job safety(M1) + voice-auto-commit(하루 기록 자동 정리, 10분마다 — M1이 안 건드림) + friend-requests-expire(친구 3장, 30일 지난 받은 요청 삭제 — 내용은 friend/ch03.mjs) + friend-records-purge(친구 13장, 매일 새벽 7일 지난 서버 기록 삭제 — 내용은 friend/ch13.mjs) + server-health(서버 자동 넘김, 1분마다 — 내용은 아래 "서버 자동 넘김") (PGlite에는 pg_cron · pg_net이 없어 확장은 건너뛰고 예약만 흉내에 들어감)', async () => {
+await check('배치 예약: wake-check · alarm-roll(반복 다음 회차)을 5분마다 run_job으로 + suggestion-generate(알람 조정 제안, 매일 18:00 KST) run_job primary와 18:15 KST 안전망 run_job safety(M1) + voice-auto-commit(하루 기록 자동 정리, 10분마다 run_job — AI 함수 서버 이전 E5) + friend-requests-expire(친구 3장, 30일 지난 받은 요청 삭제 — 내용은 friend/ch03.mjs) + friend-records-purge(친구 13장, 매일 새벽 7일 지난 서버 기록 삭제 — 내용은 friend/ch13.mjs) + server-health(서버 자동 넘김, 1분마다 — 내용은 아래 "서버 자동 넘김") (PGlite에는 pg_cron · pg_net이 없어 확장은 건너뛰고 예약만 흉내에 들어감)', async () => {
   const jobs = await q(`select jobname, schedule, command from cron.job order by jobname`);
   const ext = await q(`select extname from pg_extension where extname in ('pg_cron', 'pg_net')`);
   return jobs.length === 9 && ext.length === 0 && jobs.some((x) => x.jobname === 'friend-requests-expire')
     && jobs.some((x) => x.jobname === 'server-health' && x.schedule === '* * * * *' && x.command === 'select private.check_server_health()')
     && jobs.some((x) => x.jobname === 'suggestion-generate' && x.schedule === '0 9 * * *' && x.command === `select private.run_job('suggestion-generate', 'primary')`)
     && jobs.some((x) => x.jobname === 'suggestion-generate-safety' && x.schedule === '15 9 * * *' && x.command === `select private.run_job('suggestion-generate', 'safety')`)
-    && jobs.some((x) => x.jobname === 'voice-auto-commit' && x.schedule === '*/10 * * * *' && x.command === `select private.invoke_edge_function('voice-commit')`)
+    && jobs.some((x) => x.jobname === 'voice-auto-commit' && x.schedule === '*/10 * * * *' && x.command === `select private.run_job('voice-commit')`)
     && jobs.some((x) => x.jobname === 'friend-records-purge' && x.schedule === '0 18 * * *' && x.command === 'select private.purge_old_friend_records()')
     && jobs.some((x) => x.jobname === 'request-keys-purge' && x.schedule === '30 18 * * *' && x.command === 'select private.purge_request_keys()')
     && ['wake-check', 'alarm-roll'].every((name) => {
@@ -1537,8 +1537,12 @@ await check('realtime · cron · Vault가 없는 DB에도 마이그레이션이 
 
 const OPS_DIR = fileURLToPath(new URL('../ops/', import.meta.url));
 const ROUTE_TABLES = ['server_routes', 'server_route_users', 'server_heartbeat'];
-const ROUTE_FUNCTIONS = ['account-delete', 'alarm-commit', 'alarm-events-device', 'alarm-roll', 'alarm-suggest', 'appointment-edit', 'briefing-device', 'notify', 'place-reverse', 'place-search', 'suggestion-apply'];
-const ROUTE_JOBS = ['alarm-roll', 'suggestion-generate', 'wake-check'];
+const ROUTE_FUNCTIONS = [
+  'account-delete', 'alarm-briefing', 'alarm-briefing-device', 'alarm-commit', 'alarm-events-device', 'alarm-roll', 'alarm-suggest',
+  'appointment-edit', 'briefing-device', 'group-status-device', 'notify', 'place-reverse', 'place-search', 'routine-live-token',
+  'suggestion-apply', 'timetable-extract', 'voice-commit', 'voice-live-token', 'voice-session', 'voice-turn', 'weekly-summary',
+];
+const ROUTE_JOBS = ['alarm-roll', 'suggestion-generate', 'voice-commit', 'wake-check'];
 const EDGE_BASE = 'https://abc.supabase.co/functions/v1/';
 
 // Vault에 키를 넣고(없으면 Edge를 못 부름) 끝나면 스위치 표를 처음 값(전부 edge · 기록 없음)으로 돌려놓음
@@ -1557,7 +1561,7 @@ const withRouteSetup = async (fn) => {
   }
 };
 
-// 예약 작업의 담당(mode) · 서버 성공 기록(몇 분 전, null = 없음)을 정해 놓고 run_job을 불러 Edge가 불린 횟수를 돌려줌
+// 예약 작업의 담당(mode) · 서버 성공 기록(몇 분 전, null = 없음)을 정해 놓고 run_job을 불러 Edge가 불린 횟수를 돌려줌 (아래 자동 정리 검사도 씀)
 const runJob = async (name, role, mode, agoMinutes) => {
   await su();
   await q(`update public.server_routes set mode = $2 where kind = 'job' and name = $1`, [name, mode]);
@@ -1586,15 +1590,23 @@ await check('서버 전환 스위치 표: server_routes · server_route_users ·
   return bad.length === 0 && read === true && write === true && beat === true ? true : { bad, read, write, beat };
 });
 
-await check('서버 전환 스위치 초기값: 함수 11줄 · 작업 3줄이 전부 edge이고 하트비트 3줄은 기록이 없음 (적용만으로는 동작이 안 바뀜)', async () => {
+await check('서버 전환 스위치 초기값: 함수 21줄 · 작업 4줄이 전부 edge이고 하트비트 4줄은 기록이 없음 (적용만으로는 동작이 안 바뀜)', async () => {
   const routes = await q(`select kind, name, mode from public.server_routes order by kind, name`);
   const beats = await q(`select job_name, alive_at, last_success_at from public.server_heartbeat order by job_name`);
   const users = await q(`select 1 from public.server_route_users`);
   const want = [...ROUTE_FUNCTIONS.map((n) => ['function', n]), ...ROUTE_JOBS.map((n) => ['job', n])];
   return routes.length === want.length && routes.every((r, i) => r.kind === want[i][0] && r.name === want[i][1] && r.mode === 'edge')
-    && beats.length === 3 && beats.every((b, i) => b.job_name === ROUTE_JOBS[i] && b.alive_at === null && b.last_success_at === null) && users.length === 0
+    && beats.length === ROUTE_JOBS.length && beats.every((b, i) => b.job_name === ROUTE_JOBS[i] && b.alive_at === null && b.last_success_at === null) && users.length === 0
     ? true : { routes, beats, users };
 });
+
+await check('자동 정리 작업(voice-commit)의 담당: edge면 예약(run_job)이 Edge를 부르고, server면 방금 성공했을 때는 안 부름 · 12분 넘게 성공이 없거나 기록이 없으면 Edge가 이어받음', () => withRouteSetup(async () => {
+  const edge = await runJob('voice-commit', 'poll', 'edge', 0);
+  const fresh = await runJob('voice-commit', 'poll', 'server', 0);
+  const stale = await runJob('voice-commit', 'poll', 'server', 13);
+  const never = await runJob('voice-commit', 'poll', 'server', null);
+  return edge === 1 && fresh === 0 && stale === 1 && never === 1 ? true : { edge, fresh, stale, never };
+}));
 
 await check('서버 전환 스위치 제약: 함수 줄은 edge · canary · server, 작업 줄은 edge · shadow · server만 · 이름은 소문자 · 숫자 · - · canary 대상은 함수 줄에만 · 같은 줄 중복 불가', async () => {
   await svc();
@@ -1818,7 +1830,7 @@ await check('cron(pg_cron)이 없는 DB에서도 마이그레이션이 적용되
     const [{ n }] = (await bare.query(`select count(*)::int as n from public.server_routes`)).rows;
     const [{ r }] = (await bare.query(`select private.run_job('wake-check') as r`)).rows;
     const [{ s }] = (await bare.query(`select private.run_job('suggestion-generate', 'safety') as s`)).rows;
-    return n === 14 && r === null && s === null ? true : { n, r, s };
+    return n === ROUTE_FUNCTIONS.length + ROUTE_JOBS.length && r === null && s === null ? true : { n, r, s };
   } finally {
     await bare.close();
   }
