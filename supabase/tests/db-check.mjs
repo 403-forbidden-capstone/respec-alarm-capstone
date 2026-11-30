@@ -1477,14 +1477,14 @@ await check('서버 전용 함수(can_send_push · find_missed_wake_alarms · �
 });
 
 // 배치 (Q5 A) — pg_cron · pg_net은 PGlite에 없어 cron.schedule · net.http_post 흉내로 확인
-await check('배치 예약: wake-check · alarm-roll(반복 다음 회차)을 5분마다 run_job으로 + suggestion-generate(알람 조정 제안, 매일 18:00 KST) run_job primary와 18:15 KST 안전망 run_job safety(M1) + voice-auto-commit(하루 기록 자동 정리, 10분마다 — M1이 안 건드림) + friend-requests-expire(친구 3장, 30일 지난 받은 요청 삭제 — 내용은 friend/ch03.mjs) + friend-records-purge(친구 13장, 매일 새벽 7일 지난 서버 기록 삭제 — 내용은 friend/ch13.mjs) + server-health(서버 자동 넘김, 1분마다 — 내용은 아래 "서버 자동 넘김") (PGlite에는 pg_cron · pg_net이 없어 확장은 건너뛰고 예약만 흉내에 들어감)', async () => {
+await check('배치 예약: wake-check · alarm-roll(반복 다음 회차)을 5분마다 run_job으로 + suggestion-generate(알람 조정 제안, 매일 18:00 KST) run_job primary와 18:15 KST 안전망 run_job safety(M1) + voice-auto-commit(하루 기록 자동 정리, 10분마다 run_job — AI 함수 서버 이전 E5) + friend-requests-expire(친구 3장, 30일 지난 받은 요청 삭제 — 내용은 friend/ch03.mjs) + friend-records-purge(친구 13장, 매일 새벽 7일 지난 서버 기록 삭제 — 내용은 friend/ch13.mjs) + server-health(서버 자동 넘김, 1분마다 — 내용은 아래 "서버 자동 넘김") (PGlite에는 pg_cron · pg_net이 없어 확장은 건너뛰고 예약만 흉내에 들어감)', async () => {
   const jobs = await q(`select jobname, schedule, command from cron.job order by jobname`);
   const ext = await q(`select extname from pg_extension where extname in ('pg_cron', 'pg_net')`);
   return jobs.length === 9 && ext.length === 0 && jobs.some((x) => x.jobname === 'friend-requests-expire')
     && jobs.some((x) => x.jobname === 'server-health' && x.schedule === '* * * * *' && x.command === 'select private.check_server_health()')
     && jobs.some((x) => x.jobname === 'suggestion-generate' && x.schedule === '0 9 * * *' && x.command === `select private.run_job('suggestion-generate', 'primary')`)
     && jobs.some((x) => x.jobname === 'suggestion-generate-safety' && x.schedule === '15 9 * * *' && x.command === `select private.run_job('suggestion-generate', 'safety')`)
-    && jobs.some((x) => x.jobname === 'voice-auto-commit' && x.schedule === '*/10 * * * *' && x.command === `select private.invoke_edge_function('voice-commit')`)
+    && jobs.some((x) => x.jobname === 'voice-auto-commit' && x.schedule === '*/10 * * * *' && x.command === `select private.run_job('voice-commit')`)
     && jobs.some((x) => x.jobname === 'friend-records-purge' && x.schedule === '0 18 * * *' && x.command === 'select private.purge_old_friend_records()')
     && jobs.some((x) => x.jobname === 'request-keys-purge' && x.schedule === '30 18 * * *' && x.command === 'select private.purge_request_keys()')
     && ['wake-check', 'alarm-roll'].every((name) => {
@@ -1537,8 +1537,12 @@ await check('realtime · cron · Vault가 없는 DB에도 마이그레이션이 
 
 const OPS_DIR = fileURLToPath(new URL('../ops/', import.meta.url));
 const ROUTE_TABLES = ['server_routes', 'server_route_users', 'server_heartbeat'];
-const ROUTE_FUNCTIONS = ['account-delete', 'alarm-commit', 'alarm-events-device', 'alarm-roll', 'alarm-suggest', 'appointment-edit', 'briefing-device', 'notify', 'place-reverse', 'place-search', 'suggestion-apply'];
-const ROUTE_JOBS = ['alarm-roll', 'suggestion-generate', 'wake-check'];
+const ROUTE_FUNCTIONS = [
+  'account-delete', 'alarm-briefing', 'alarm-briefing-device', 'alarm-commit', 'alarm-events-device', 'alarm-roll', 'alarm-suggest',
+  'appointment-edit', 'briefing-device', 'group-status-device', 'notify', 'place-reverse', 'place-search', 'routine-live-token',
+  'suggestion-apply', 'timetable-extract', 'voice-commit', 'voice-live-token', 'voice-session', 'voice-turn', 'weekly-summary',
+];
+const ROUTE_JOBS = ['alarm-roll', 'suggestion-generate', 'voice-commit', 'wake-check'];
 const EDGE_BASE = 'https://abc.supabase.co/functions/v1/';
 
 // Vault에 키를 넣고(없으면 Edge를 못 부름) 끝나면 스위치 표를 처음 값(전부 edge · 기록 없음)으로 돌려놓음
@@ -1557,7 +1561,7 @@ const withRouteSetup = async (fn) => {
   }
 };
 
-// 예약 작업의 담당(mode) · 서버 성공 기록(몇 분 전, null = 없음)을 정해 놓고 run_job을 불러 Edge가 불린 횟수를 돌려줌
+// 예약 작업의 담당(mode) · 서버 성공 기록(몇 분 전, null = 없음)을 정해 놓고 run_job을 불러 Edge가 불린 횟수를 돌려줌 (아래 자동 정리 검사도 씀)
 const runJob = async (name, role, mode, agoMinutes) => {
   await su();
   await q(`update public.server_routes set mode = $2 where kind = 'job' and name = $1`, [name, mode]);
@@ -1586,15 +1590,23 @@ await check('서버 전환 스위치 표: server_routes · server_route_users ·
   return bad.length === 0 && read === true && write === true && beat === true ? true : { bad, read, write, beat };
 });
 
-await check('서버 전환 스위치 초기값: 함수 11줄 · 작업 3줄이 전부 edge이고 하트비트 3줄은 기록이 없음 (적용만으로는 동작이 안 바뀜)', async () => {
+await check('서버 전환 스위치 초기값: 함수 21줄 · 작업 4줄이 전부 edge이고 하트비트 4줄은 기록이 없음 (적용만으로는 동작이 안 바뀜)', async () => {
   const routes = await q(`select kind, name, mode from public.server_routes order by kind, name`);
   const beats = await q(`select job_name, alive_at, last_success_at from public.server_heartbeat order by job_name`);
   const users = await q(`select 1 from public.server_route_users`);
   const want = [...ROUTE_FUNCTIONS.map((n) => ['function', n]), ...ROUTE_JOBS.map((n) => ['job', n])];
   return routes.length === want.length && routes.every((r, i) => r.kind === want[i][0] && r.name === want[i][1] && r.mode === 'edge')
-    && beats.length === 3 && beats.every((b, i) => b.job_name === ROUTE_JOBS[i] && b.alive_at === null && b.last_success_at === null) && users.length === 0
+    && beats.length === ROUTE_JOBS.length && beats.every((b, i) => b.job_name === ROUTE_JOBS[i] && b.alive_at === null && b.last_success_at === null) && users.length === 0
     ? true : { routes, beats, users };
 });
+
+await check('자동 정리 작업(voice-commit)의 담당: edge면 예약(run_job)이 Edge를 부르고, server면 방금 성공했을 때는 안 부름 · 12분 넘게 성공이 없거나 기록이 없으면 Edge가 이어받음', () => withRouteSetup(async () => {
+  const edge = await runJob('voice-commit', 'poll', 'edge', 0);
+  const fresh = await runJob('voice-commit', 'poll', 'server', 0);
+  const stale = await runJob('voice-commit', 'poll', 'server', 13);
+  const never = await runJob('voice-commit', 'poll', 'server', null);
+  return edge === 1 && fresh === 0 && stale === 1 && never === 1 ? true : { edge, fresh, stale, never };
+}));
 
 await check('서버 전환 스위치 제약: 함수 줄은 edge · canary · server, 작업 줄은 edge · shadow · server만 · 이름은 소문자 · 숫자 · - · canary 대상은 함수 줄에만 · 같은 줄 중복 불가', async () => {
   await svc();
@@ -1818,7 +1830,7 @@ await check('cron(pg_cron)이 없는 DB에서도 마이그레이션이 적용되
     const [{ n }] = (await bare.query(`select count(*)::int as n from public.server_routes`)).rows;
     const [{ r }] = (await bare.query(`select private.run_job('wake-check') as r`)).rows;
     const [{ s }] = (await bare.query(`select private.run_job('suggestion-generate', 'safety') as s`)).rows;
-    return n === 14 && r === null && s === null ? true : { n, r, s };
+    return n === ROUTE_FUNCTIONS.length + ROUTE_JOBS.length && r === null && s === null ? true : { n, r, s };
   } finally {
     await bare.close();
   }
@@ -1884,7 +1896,7 @@ const setApi = async (state, extra = {}) => {
   await q(`update public.server_health set state = $1, enabled = $2, probe_url = $3 where target = 'api'`, [state, extra.enabled ?? true, 'url' in extra ? extra.url : PROBE_URL]);
 };
 
-await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(서버 /health 주소) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 14줄 모두 edge_fallback = true', async () => {
+await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(확인 주소 비어 있음 — 로컬 · 시험 DB가 운영을 안 부름) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 14줄 모두 edge_fallback = true', async () => {
   const bad = [];
   for (const t of ['server_health', 'server_health_events']) {
     const [x] = await q(`select c.relrowsecurity as rls, (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
@@ -1902,10 +1914,32 @@ await check('자동 넘김 표: server_health · server_health_events는 RLS가 
   const ev = await q(`select count(*)::int as n from public.server_health_events`);
   const fb = await q(`select count(*)::int as n, bool_and(edge_fallback) as all_on from public.server_routes`);
   const want = JSON.stringify([
-    { target: 'api', enabled: true, probe_url: PROBE_URL, state: 'up', recent: '', probe_id: null },
+    { target: 'api', enabled: true, probe_url: null, state: 'up', recent: '', probe_id: null },
     { target: 'scheduler', enabled: true, probe_url: null, state: 'up', recent: '', probe_id: null }]);
   return bad.length === 0 && read === true && write === true && log === true && JSON.stringify(rows) === want && ev[0].n === 0
     && fb[0].n === ROUTE_FUNCTIONS.length + ROUTE_JOBS.length && fb[0].all_on === true ? true : { bad, read, write, log, rows, ev, fb };
+});
+
+// 20261130113000: 확인 주소는 운영 설정으로만. 서버를 쓴 적 있는 DB(운영)는 주소를 지우지 않고, 새 DB만 비움
+await check('자동 넘김 확인 주소: 서버 기록(alive_at)이 있는 DB는 20261130113000이 주소 · 상태를 그대로 두고(방금 · 오래전 기록 모두), 기록이 없으면 비우고 상태를 처음으로 · 여러 번 실행해도 같음 · scheduler 줄은 안 건드림', async () => {
+  const sql = readFileSync(join(MIG_DIR, '20261130113000_server_health_probe_url_ops.sql'), 'utf8');
+  return withHealthSetup(async () => {
+    const run = async (alive) => {
+      await su();
+      await q(`update public.server_health set probe_url = case when target = 'api' then $1 else null end, state = 'down', recent = 'fff'`, [PROBE_URL]);
+      await q(`update public.server_heartbeat set alive_at = case when $1::text is null then null else now() - $1::interval end where job_name = 'wake-check'`, [alive]);
+      await q(`update public.server_heartbeat set alive_at = null where job_name <> 'wake-check'`);
+      await db.exec(sql);
+      await db.exec(sql);
+      return q(`select target, probe_url, state, recent from public.server_health order by target`);
+    };
+    const kept = JSON.stringify([{ target: 'api', probe_url: PROBE_URL, state: 'down', recent: 'fff' }, { target: 'scheduler', probe_url: null, state: 'down', recent: 'fff' }]);
+    const cleared = JSON.stringify([{ target: 'api', probe_url: null, state: 'up', recent: '' }, { target: 'scheduler', probe_url: null, state: 'down', recent: 'fff' }]);
+    const live = JSON.stringify(await run('10 seconds'));
+    const old = JSON.stringify(await run('30 days'));
+    const fresh = JSON.stringify(await run(null));
+    return live === kept && old === kept && fresh === cleared ? true : { live, old, fresh };
+  });
 });
 
 await check('자동 넘김 제약: Edge 사본 없는 줄(edge_fallback = false)은 server만 · 확인 주소는 api 줄에만, http(s) · 쿼리 · 조각 없이 · 대상 · 상태 · 관찰 모양 · 기록의 상태는 서로 달라야 함', async () => {
