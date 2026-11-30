@@ -41,7 +41,7 @@ def send(conn, data):
     response = conn.getresponse()
     response.read()
     if response.status != 200:
-        raise SystemExit(f"predict {response.status}")
+        raise RuntimeError(f"predict {response.status}")
     return (time.perf_counter() - started) * 1000
 def connect():
     return http.client.HTTPConnection("127.0.0.1", 8091, timeout=30)
@@ -53,16 +53,22 @@ if mode == "first":
     later = [send(conn, body(("c1_mae", "w4_mae")[i % 2], rng)) for i in range(200)]
     print(json.dumps({"first": first, "later": later}))
 else:
-    results, deadline = [], time.monotonic() + seconds
+    results, errors, deadline = [], [], time.monotonic() + seconds
     def loop(seed):
         local, conn = random.Random(seed), connect()
         mine = []
-        while time.monotonic() < deadline:
-            mine.append(send(conn, body(local.choice(["c1_mae", "w4_mae"]), local)))
-        results.extend(mine)
+        try:
+            while time.monotonic() < deadline:
+                mine.append(send(conn, body(local.choice(["c1_mae", "w4_mae"]), local)))
+        except Exception as error:  # 스레드 안의 실패는 저절로 종료 코드가 안 됨 — 모아서 끝에 실패로
+            errors.append(f"{type(error).__name__}: {error}")
+        finally:
+            results.extend(mine)
     threads = [threading.Thread(target=loop, args=(i,)) for i in range(workers)]
     for t in threads: t.start()
     for t in threads: t.join()
+    if errors or not results:
+        raise SystemExit(f"부하 실패 {len(errors)}/{workers} (성공 {len(results)}건): {errors[:1]}")
     print(json.dumps({"ms": results}))
 '''
 
@@ -111,7 +117,9 @@ def start(image: str, models: Path) -> float:
 
 def client(image: str, mode: str, workers: int = 1, seconds: float = 0) -> dict:
     done = docker("run", "--rm", "-i", "--network", f"container:{SERVER}", "--cpuset-cpus", "2,3",
-                  "--entrypoint", "python", image, "-", mode, str(workers), str(seconds), input=CLIENT)
+                  "--entrypoint", "python", image, "-", mode, str(workers), str(seconds), input=CLIENT, check=False)
+    if done.returncode:  # 한 건이라도 실패하면 숫자를 내지 않음
+        raise SystemExit(f"요청 보내는 쪽 실패 ({mode}):\n{done.stderr.strip()[-1500:]}")
     return json.loads(done.stdout)
 
 

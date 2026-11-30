@@ -182,6 +182,8 @@ def main() -> int:
             row[1] += isinstance(answer, list)  # 거절한 답
         for model, (total, refused) in counts.items():
             print(f"① {model}: {total:,}조합 (거절 {refused:,})")
+        if SURVEY not in counts:
+            print(f"① {SURVEY}: 비교 안 함 (모델 폴더에 설문 파일이 없거나 안 읽힘)")
         print(f"① 전체 {len(old):,} 대 {len(new):,}줄, 다른 줄 {len(differences):,}")
         for a, b in differences[:5]:
             print("   old", a.decode(), "\n   new", b.decode())

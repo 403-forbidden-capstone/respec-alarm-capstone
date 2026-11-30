@@ -31,6 +31,9 @@ def rows(key: str) -> tuple[list[list], list[float]]:
 
 
 def make(folder: Path, *, iterations: int = 30) -> None:
+    existing = [f"{key}.cbm" for key in NAMES if (folder / f"{key}.cbm").exists()]
+    if existing:  # 진짜 모델 폴더를 잘못 줘도 깃에 없는 원본을 덮어쓰지 않게
+        raise SystemExit(f"{folder}에 이미 모델이 있어 만들지 않음: {', '.join(existing)}")
     folder.mkdir(parents=True, exist_ok=True)
     for key, names in NAMES.items():
         x, y = rows(key)

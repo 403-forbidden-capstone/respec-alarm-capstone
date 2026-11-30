@@ -1,9 +1,10 @@
 """예측 이미지 안에서 도는 시험: 가짜 모델로 읽기 · 데우기 · 판 이름 · 응답.
 
-  docker run --rm -v "$PWD:/tests:ro" -e PYTHONPATH=/app:/tests -e CATBOOST_API_TOKEN=ci-only \
+  docker run --rm -v "$PWD:/tests:ro" -e PYTHONPATH=/app:/tests -e PYTHONSAFEPATH=1 -e CATBOOST_API_TOKEN=ci-only \
     --entrypoint python <이미지> /tests/test_app.py
 
 CatBoost · FastAPI가 있어야 해서 이미지 안에서 돌림 (진짜 .cbm은 필요 없음 — make_test_models.py).
+PYTHONSAFEPATH=1이 없으면 /tests의 app.py(마운트한 레포 것)를 불러와 이미지의 코드를 검사하지 못함 — 첫 시험이 잡음.
 """
 import hashlib
 import importlib
@@ -52,6 +53,10 @@ class AppTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def test_the_app_under_test_is_the_one_baked_into_the_image(self):
+        if Path("/app/app.py").exists():
+            self.assertEqual(Path(self.app.__file__), Path("/app/app.py"))
+
     def test_health_names_the_version_by_folder_and_file_hash(self):
         status, body = health(self.app)
         self.assertEqual(status, 200)
@@ -98,6 +103,12 @@ class AppTests(unittest.TestCase):
         self.assertFalse(body["ok"])
         self.assertIsNone(body["version"])
         self.assertEqual(sorted(app.LOAD_ERRORS), ["c1_mae", "w4_mae"])
+
+    def test_making_fake_models_never_overwrites_existing_files(self):
+        before = (self.folder / "c1_mae.cbm").read_bytes()
+        with self.assertRaises(SystemExit):
+            make_test_models.make(self.folder)
+        self.assertEqual((self.folder / "c1_mae.cbm").read_bytes(), before)
 
     def test_empty_folder_is_not_ready_and_has_no_version(self):
         with tempfile.TemporaryDirectory() as empty:
