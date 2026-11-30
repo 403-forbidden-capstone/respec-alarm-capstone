@@ -173,8 +173,9 @@ begin
       perform private.edit_check_keys(v_write, array['alarm_id', 'patch', 'expect'], '알람 고치기');
       v_alarm_id := (v_write ->> 'alarm_id')::uuid;
       perform private.edit_check_keys(v_write -> 'patch', c_alarm, '알람');
+      -- for no key update = 바로 뒤 update와 같은 세기. for update로 잡으면 alarm_events insert(알람에 key share를 잡고 트리거가 참여 행을 고침)와 교착
       select al.is_enabled, al.scheduled_at into v_enabled, v_at from public.alarms al
-      where al.alarm_id = v_alarm_id and al.participant_id = v_pid and al.user_id = v_uid for update;
+      where al.alarm_id = v_alarm_id and al.participant_id = v_pid and al.user_id = v_uid for no key update;
       if not found then
         -- expect가 있으면 서버가 읽었던 알람이 그사이 없어진 것
         if v_write ? 'expect' then
