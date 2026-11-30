@@ -19,7 +19,7 @@ import { saveNotice } from '@/features/alarm/saveNotice';
 import { TimeButton } from '@/features/alarm/components/TimeButton';
 import { TimeSheet } from '@/features/alarm/components/TimePicker';
 import { useScheduleEdit } from '@/features/alarm/hooks/useScheduleEdit';
-import { changedAlarms, needsMoveConfirm, ringingKinds, type AlarmChange } from '@/features/alarm/schedule';
+import { changedAlarms, isPassed, needsMoveConfirm, offByPast, ringingKinds, tooSoon, type AlarmChange } from '@/features/alarm/schedule';
 import { TRAVEL_CONFIRM_EDIT, TRAVEL_CONFIRM_OK, TRAVEL_PROBLEM_NOTE, TravelConfirmNeeded, travelConfirmMessage, type TravelFallback } from '@/features/alarm/travelConfirm';
 import {
   AXES,
@@ -54,6 +54,10 @@ const NB = ' '; // 붙임 공백 — 이 자리에서는 줄이 안 바뀜
 
 type Levels = Record<IntensityAxis, Level | null>; // null = 자동
 
+// 서버는 지금 + 5분보다 앞인 기상 · 준비를 꺼서 저장함 (8.2.1) — 켜기를 막고 이유를 보임 (11/30 실기기: 13:22에 고른 13:25 기상이 말없이 꺼짐)
+const TOO_SOON_NOTE = '지났거나 5분 안인 알람은 켤 수 없어요 · 시각을 바꾸면 켤 수 있어요';
+const TOO_SOON_PICK = '지났거나 5분 안의 시각이라 울리지 않아요';
+
 // H03 알람 설정 — 연결 일정 · 이동 조건 · 준비 시간 · 여유 · 알람 시각 · 강도를 바꾸면 알람을 다시 계산
 // 출발 위치 · 이동 수단 · 이동 · 준비 시간 · 알람 시각은 직접 고를 수 있고(D42 C), 직접 고른 값은 "직접 고름"으로 표시하며 자동 계산보다 먼저 씀
 // 모두 초안으로 들고 있다가 "저장"에서 한 번에 반영 (고친 값은 고친 값 기록에 남음)
@@ -83,7 +87,9 @@ export default function AlarmDetailScreen() {
 }
 
 // 저장된 값에서 초안의 처음 모양을 만듦
-const savedKinds = (a: AppointmentDetail) => Object.fromEntries(ringingKinds(a.alarms).map((x) => [x.kind, x.enabled])) as Partial<Record<AlarmKind, boolean>>;
+//   시각이 지나서 꺼진 알람은 사용자가 끈 것이 아니라 비워 둠 — 끈 값을 보내지 않아야 시각을 새로 골랐을 때 서버가 다시 켬 (resolveEnabled)
+const savedKinds = (a: AppointmentDetail, current: Date) =>
+  Object.fromEntries(ringingKinds(a.alarms).filter((x) => !offByPast(x, current)).map((x) => [x.kind, x.enabled])) as Partial<Record<AlarmKind, boolean>>;
 const savedLevels = (a: AppointmentDetail): Levels => ({
   sound: a.intensity.axes.sound.manual ? a.intensity.axes.sound.level : null,
   voice: a.intensity.axes.voice.manual ? a.intensity.axes.voice.level : null,
@@ -108,7 +114,7 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
   const startAlreadyReported = reportedAt ?? prepStartReport?.self_reported_prep_started_at ?? null;
   const canReportNow = canConfirmPrepStartAt(a.at, now());
   const [edits, setEdits] = useState<AlarmEdits>(a.edits);
-  const [kinds, setKinds] = useState(() => savedKinds(a));
+  const [kinds, setKinds] = useState(() => savedKinds(a, now()));
   const [levels, setLevels] = useState(() => savedLevels(a));
   const [preview, setPreview] = useState<AlarmPreview>(() => savedPreview(a));
   const [changes, setChanges] = useState<AlarmChange[] | null>(null); // 확인 시트에 보여 줄 바뀌는 알람
@@ -133,12 +139,14 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
   const setEdit = (patch: Partial<AlarmEdits>) => setEdits((e) => ({ ...e, ...patch }));
 
   // 저장된 값과 다른 곳이 있으면 저장 전 — 저장 버튼이 켜지고, 나갈 때 한 번 물음
-  const saved = savedKinds(a);
+  const current = now();
+  const saved = savedKinds(a, current);
   const savedLv = savedLevels(a);
   const dirty =
     (noAlarms && preview.alarms.length > 0) || // 알람 없는 일정에 계산한 알람이 있으면 저장(만들기)할 수 있음
     !sameEdits(edits, a.edits) ||
-    ringingKinds(a.alarms).some((x) => kinds[x.kind] !== saved[x.kind]) ||
+    // 켜기는 보이는 값끼리 비교 — 비워 둔 종류(지나서 꺼짐)는 저장된 켜짐으로 봄
+    ringingKinds(a.alarms).some((x) => (kinds[x.kind] ?? x.enabled) !== (saved[x.kind] ?? x.enabled)) ||
     AXES.some(([axis]) => levels[axis] !== savedLv[axis]);
   useLeaveGuard(dirty && !edit.deleted); // 지운 일정이면 H03 초안은 의미가 없어 나갈 때 묻지 않음
 
@@ -200,6 +208,12 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
   const pickingNewWake = pickKind === 'WAKE' && !a.alarms.some((x) => x.kind === 'WAKE');
   // 새 기상 시트의 처음 시각 — 준비 알람보다 이르게 (30분 전)
   const newWakeAt = first ? addMinutes(first.at, -30) : a.at;
+  const sheetAt = picking?.at ?? (pickingNewWake ? newWakeAt : undefined) ?? a.at;
+  // 고른 시각이 지났거나 5분 안이면 시트에서 바로 알림 — 저장된 그 시각 그대로(곧 울릴 알람을 열어 본 것)는 빼고
+  const pickTooSoon = pickKind != null && tooSoon({ kind: pickKind, at: sheetAt }, current) && a.alarms.find((x) => x.kind === pickKind)?.at.getTime() !== sheetAt.getTime();
+  // 켜기가 보이는 값 — 초안이 없으면(지나서 꺼진 종류 포함) 미리 보기 · 저장된 켜짐
+  const isOn = (x: { kind: AlarmKind; enabled: boolean }) => kinds[x.kind] ?? x.enabled;
+  const cantTurnOn = (x: (typeof view.alarms)[number]) => x.kind !== 'ARRIVE' && tooSoon(x, current) && !isOn(x);
 
   // travelMinutes = 확인 시트에서 사용자가 확인한 어림 이동시간 — 예상 이동에 직접 입력한 값으로 넣어 저장(MANUAL)
   //   choice = 같은 날 일정 없는 기상 알람을 합칠지(그 알람) · 따로 둘지(null) — 확인 시트에서 고른 값. 이동시간 · 시각 확인 시트를 거쳐 다시 불려도 고른 값을 씀
@@ -222,16 +236,22 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
       setWakeChoice(undefined); // 저장이 안 됐으면 다음 저장에서 기상 합치기를 다시 물음
       throw e;
     }
-    const { turnedOff, turnedOn } = result;
+    const { turnedOff, turnedOn, refused = [] } = result;
     setChanges(null);
     setTravelConfirm(null);
     setWakeChoice(undefined);
     // 확인한 이동시간은 이제 직접 입력으로 저장됨 — 화면의 초안도 같은 값으로 맞춰 "저장 전" 표시(저장 버튼 · 나갈 때 묻기)가 남지 않게
     if (travelMinutes != null) setEdit({ travelMinutes });
+    // 켜서 보냈는데 서버가 꺼서 저장한 종류(그사이 지났거나 5분 안이 됨) — 초안의 켜기를 비워 저장된 값을 따르게 (남겨 두면 "저장 전"이 안 사라짐)
+    if (refused.length) {
+      setKinds((k) => Object.fromEntries(Object.entries(k).filter(([kind]) => !refused.includes(kind as RingKind))) as typeof k);
+    }
     // 저장은 됐는데 폰에 못 건 알람이 있으면 그 사실을 먼저 (saveNotice.ts)
     toast(
       saveNotice(result.followUp, '저장했지만') ??
-        (choice
+        (refused.length
+          ? `${refused.map((kind) => KIND_LABEL[kind]).join(' · ')} 알람은 지났거나 5분 안의 시각이라 켜지 않았어요`
+          : choice
           ? `${formatTime(choice.at)} 기상 알람을 이 일정의 기상 알람으로 합쳤어요`
           : noAlarms
             ? '알람을 만들었어요'
@@ -480,7 +500,15 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
               key={x.kind}
               first={i === 0 && !missingWake}
               label={`${KIND_LABEL[x.kind]}${x.kind === 'ARRIVE' ? ' 목표' : ''}`}
-              sub={[changedKinds.includes(x.kind) || (x.kind === 'DEPARTURE' && changedKinds.includes('DEPART')) ? '바뀜' : null, isManualTime(x) ? '직접 고름' : null].filter(Boolean).join(' · ') || undefined}
+              sub={
+                [
+                  changedKinds.includes(x.kind) || (x.kind === 'DEPARTURE' && changedKinds.includes('DEPART')) ? '바뀜' : null,
+                  cantTurnOn(x) ? (isPassed(x, current) ? '지남' : '5분 안') : null,
+                  isManualTime(x) ? '직접 고름' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
+              }
               value={
                 x.kind === 'ARRIVE' ? (
                   formatTime(x.at)
@@ -492,12 +520,17 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
                       accessibilityLabel={`${KIND_LABEL[x.kind]} 시각 ${formatTime(x.at)}, 눌러서 고르기`}
                       onPress={() => setPickKind(x.kind as RingKind)}
                     />
-                    <Toggle value={kinds[x.kind] ?? x.enabled} onChange={(on) => setKinds((k) => ({ ...k, [x.kind]: on }))} label={`${KIND_LABEL[x.kind]} 알람`} />
+                    <Toggle value={isOn(x)} onChange={(on) => setKinds((k) => ({ ...k, [x.kind]: on }))} disabled={cantTurnOn(x)} label={`${KIND_LABEL[x.kind]} 알람`} />
                   </View>
                 )
               }
             />
           ))}
+          {view.alarms.some(cantTurnOn) ? (
+            <Text variant="caption" tone="warn" style={styles.note} accessibilityLiveRegion="polite">
+              {TOO_SOON_NOTE}
+            </Text>
+          ) : null}
           {blocked ? (
             <Text variant="caption" tone="warn" style={styles.note} accessibilityLiveRegion="polite">
               {blocked}
@@ -639,14 +672,14 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
         // 새 기상은 "확인"을 누르면 켜짐 — 시각을 안 건드리고 확인만 눌러도 보이던 시각으로. 시각을 돌린 뒤 닫아도 그 시각으로 켜짐(onChange), 안 건드리고 닫으면 그대로 미설정
         onConfirm={(at) => pickingNewWake && edits.times.WAKE == null && setEdit({ times: { ...edits.times, WAKE: at } })}
         title={pickKind ? `${KIND_LABEL[pickKind]} 시각` : ''}
-        value={picking?.at ?? (pickingNewWake ? newWakeAt : undefined) ?? a.at}
+        value={sheetAt}
         // 없던 기상을 새로 만들면 기상 시각만 보냄 — 서버가 기상은 따로 두고 준비 · 출발은 일정 기준으로 계산 (준비를 고정하지 않아 일정 시각이 바뀌면 다시 계산됨)
         onChange={(to) => pickKind && setEdit({ times: pickingNewWake ? { ...edits.times, WAKE: to } : manualTimes(moveAlarm(view.alarms, pickKind, to)) })}
         autoAt={picking && isManualTime(picking) ? picking.auto : undefined}
         onReset={() => pickKind && setEdit({ times: manualTimes(resetAlarm(view.alarms, pickKind)) })}
         // 준비가 기상을 따라가는 일정만 (따로 울리는 기상 · 미설정 기상은 준비가 그대로)
         note={pickKind === 'WAKE' && followsWake && !pickingNewWake && view.alarms.some((x) => x.kind === 'PREPARE') ? '준비 알람도 같은 만큼 같이 움직여요' : undefined}
-        error={blocked ?? undefined}
+        error={blocked ?? (pickTooSoon ? TOO_SOON_PICK : undefined)}
       />
 
       {/* 같은 날 직접 만든 기상 알람이 있으면 — 이 일정 기상으로 합칠지(그 알람은 지워짐) 따로 둘지(둘 다 울림) 고름. 바깥 누름은 저장하지 않고 닫음 */}

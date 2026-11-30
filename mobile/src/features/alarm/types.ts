@@ -118,7 +118,8 @@ export type PlacePendingDraft = { title: string; at: Date; importance: Importanc
 export type PlacePendingSaved = { id: string; title: string; alarms: AlarmTime[]; level: Level };
 // 장소가 빈 일정(장소 미확정)의 장소 자리 글자
 export const PLACE_PENDING_LABEL = '장소 미정';
-export type SettingsSaveResult = { turnedOff: boolean; turnedOn: boolean; followUp?: SaveFollowUp };
+// refused = 켜서 보냈는데 서버가 꺼서 저장한 종류 (지났거나 5분 안의 시각, 8.2.1) — 화면이 이유를 알리고 켜기를 되돌림
+export type SettingsSaveResult = { turnedOff: boolean; turnedOn: boolean; followUp?: SaveFollowUp; refused?: RingKind[] };
 
 // 반복 일정의 앞으로 회차 한 줄 (H03 회차 목록) — 같은 묶음(series_id)의 지금 이후 회차, 시각 순
 export type Occurrence = {
