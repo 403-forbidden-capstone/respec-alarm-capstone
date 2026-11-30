@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { AlarmEvent } from '@capstone/alarm-core';
 
 import { filterArgs, type FakeCall, type FakeResult } from '../testkit/fakeSupabase';
+import { onParticipantChanged } from '@/lib/participantSignal';
 import { followUpPrepareStart, isPrepareStart, planPrepareStarts } from '../prepareStart';
 
 // 준비 시작 기록 (안건 D111 3번) — 준비 알람을 끈 시각을 참여 조건의 준비 시작으로 (oneTap.test.ts와 같은 모양)
@@ -81,6 +82,22 @@ describe('DB에 쓰기 (followUpPrepareStart)', () => {
     expect(filterArgs(write, 'eq', 'participant_id')).toEqual(['p-1']);
     expect(filterArgs(write, 'eq', 'user_id')).toEqual(['user-1']);
     expect(filterArgs(write, 'is', 'prepare_started_at')).toEqual([null]);
+  });
+
+  it('쓴 뒤에는 "참여 기록 바뀜" 신호를 보냄 — 쓰기 전 · 실패 · 쓸 것이 없을 때는 안 보냄', async () => {
+    const signal = jest.fn();
+    const off = onParticipantChanged(signal);
+    try {
+      await followUpPrepareStart([event('e1', 'prep-1', 'DISMISSED', 'PREPARE', min(1))]);
+      expect(signal).toHaveBeenCalledTimes(1);
+      await followUpPrepareStart([event('e2', 'x', 'DISMISSED', 'WAKE', min(-30))]);
+      expect(signal).toHaveBeenCalledTimes(1);
+      mockHandler = () => ({ error: { code: '', message: 'Network request failed' } });
+      await expect(followUpPrepareStart([event('e1', 'prep-1', 'DISMISSED', 'PREPARE', min(1))])).rejects.toBeDefined();
+      expect(signal).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
   });
 
   it('준비 시작이 아닌 기록만 있으면 DB를 읽지 않음', async () => {

@@ -9,6 +9,7 @@
 import type { AlarmEvent } from '@capstone/alarm-core';
 
 import { isPermanentInsertError } from '@/lib/alarmSync/events';
+import { notifyParticipantChanged } from '@/lib/participantSignal';
 import { supabase } from '@/lib/supabase';
 import { requireUserId } from '@/lib/user';
 
@@ -47,7 +48,8 @@ export async function followUpPrepareStart(events: readonly AlarmEvent[]): Promi
     if (row.participant_id) participantOf.set(row.alarm_id, row.participant_id); // 일정 없는 알람은 준비 시작이 없음
   }
 
-  for (const update of planPrepareStarts(starts, participantOf)) {
+  const updates = planPrepareStarts(starts, participantOf);
+  for (const update of updates) {
     // 비어 있을 때만 — 이미 있으면 0행(덮지 않음). 남의 참여 조건은 RLS가 0행
     const { error: writeError } = await supabase
       .from('appointment_participants')
@@ -57,4 +59,5 @@ export async function followUpPrepareStart(events: readonly AlarmEvent[]): Promi
       .is('prepare_started_at', null);
     if (writeError && !isPermanentInsertError(writeError)) throw writeError;
   }
+  if (updates.length) notifyParticipantChanged(); // 홈이 바로 다시 읽음 (쓴 행이 0개여도 보냄 — 단순하게)
 }

@@ -11,6 +11,7 @@ import { now } from '@/lib/clock';
 import { UserError } from '@/lib/errors';
 import { isMock } from '@/lib/mode';
 import { addMinutes, isSameDay, josa, joinKo, minuteOfDay, minutesBetween, spokenTime, startOfDay } from '@/lib/format';
+import { notifyParticipantChanged } from '@/lib/participantSignal';
 import { alarmChain, autoLevel, axisLevel, departAtOf, myTrip } from '@/mocks/calc';
 import { awayFromHomeFactor, db, people, places, recentMockPlaces, timelines, transportFactor, type MockAppointment } from '@/mocks/data';
 
@@ -932,6 +933,10 @@ export async function dismissRing(alarmId: string, at: Date) {
   delete db.snoozeCounts[alarmId]; // 해제하면 미룬 횟수는 끝
   if (!found || db.wakeConfirmations[alarmId]) return;
   db.events.push({ at, label: `${KIND_LABEL[found.alarm.kind]} 알람 해제`, source: '자동' });
+  if (found.alarm.kind === 'PREPARE' && !db.me.prepareStartedAt) {
+    db.me.prepareStartedAt = at; // 준비 알람을 끈 시각 = 준비 시작 (실데이터 followUpPrepareStart와 같이 처음 한 번만)
+    notifyParticipantChanged();
+  }
   if (found.alarm.kind === 'WAKE') db.wake = { alarmId, phase: 'observing', ringAt: null, dismissedAt: at, ...NO_USE };
 }
 

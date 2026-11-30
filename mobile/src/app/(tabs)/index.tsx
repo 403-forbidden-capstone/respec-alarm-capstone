@@ -31,6 +31,7 @@ import { ScheduleList } from '@/features/alarm/components/ScheduleList';
 import { TextLink } from '@/features/alarm/components/TextLink';
 import { useAppointmentToggle } from '@/features/alarm/hooks/useAppointmentToggle';
 import { useNow } from '@/features/alarm/hooks/useNow';
+import { useParticipantReload } from '@/features/alarm/hooks/useParticipantReload';
 import { useStandaloneAlarmEdit } from '@/features/alarm/hooks/useStandaloneAlarmSave';
 import { useWakeCardRefresh } from '@/features/alarm/hooks/useWakeCardRefresh';
 import { morningCardVisible, tripCardOf } from '@/features/alarm/morning';
@@ -179,6 +180,7 @@ export default function HomeScreen() {
   }, [stale, reload]);
 
   // 기상 확인 중 카드가 있는 동안 15초마다 다시 읽음 — 판정은 읽을 때 확정되므로 안 읽으면 상세 화면에 들어가야 카드가 사라짐
+  useParticipantReload(reload); // 준비 시작 · 출발 · 도착 기록이 저장되면 바로 다시 읽음
   useWakeCardRefresh(data?.wake != null && !isMock(), reload); // 가짜 데이터는 시연 버튼으로 넘기므로 안 읽음 (H08과 같은 방침)
 
   if (!data) return (

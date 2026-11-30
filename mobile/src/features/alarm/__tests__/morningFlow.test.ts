@@ -6,6 +6,8 @@ import { buildServerPackages, type SyncRow } from '@/lib/alarmSync/reconcile';
 import { db, kst } from '@/mocks/data';
 
 import { confirmWake, dismissRing, getMorningPlan, getRing, startRing } from '../api';
+import { onParticipantChanged } from '@/lib/participantSignal';
+import { dayProgressOf } from '../progress';
 import { morningCardView, morningCardVisible, upcomingNotices } from '../morning';
 
 // 하루 재생 (이슈 #230 PR 1b) — 서버 supabase/functions/_shared/morning-flow.test.ts와 같은 하루(10시 수업 · 이동 50분 · 여유 10분: 기상 8:00 · 준비 8:30 · 출발 9:00 · 도착 목표 9:50)를
@@ -72,6 +74,29 @@ describe('getMorningPlan (가짜 데이터)', () => {
     const plan = await getMorningPlan();
     expect([plan?.prepareAt, plan?.departAt]).toEqual([null, null]);
     expect([plan?.travelMinutes, plan?.travelSource]).toEqual([65, '직접 입력']);
+  });
+
+  it('준비 알람을 끄면 준비 시작이 처음 한 번만 기록되고 홈이 다시 읽힘 — 점 줄 준비 → 준비 중', async () => {
+    const signal = jest.fn();
+    const off = onParticipantChanged(signal);
+    try {
+      await confirmWake(WAKE, 'self', at('8:03'));
+      clock('8:40'); // 준비 알람 시각(8:30)이 지나도 기록이 없으면 '준비'
+      expect((await getMorningPlan())!.prepareStartedAt).toBeNull();
+      expect(dayProgressOf((await getMorningPlan())!, mockNow!)?.rail[1]).toMatchObject({ label: '준비', state: 'next' });
+
+      await dismissRing('a1:PREPARE', at('8:35'));
+      expect(signal).toHaveBeenCalledTimes(1);
+      const plan = (await getMorningPlan())!;
+      expect(plan.prepareStartedAt).toEqual(at('8:35'));
+      expect(dayProgressOf(plan, mockNow!)?.rail[1]).toMatchObject({ label: '준비 중', state: 'now' });
+
+      await dismissRing('a1:PREPARE', at('8:50')); // 처음 한 번만 — 다시 꺼도 그대로, 신호도 없음
+      expect(db.me.prepareStartedAt).toEqual(at('8:35'));
+      expect(signal).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
   });
 
   it('기상 알람이 꺼져 있거나 일정 전체를 끄면, 그날 일정이 없으면 null', async () => {

@@ -25,6 +25,7 @@
 //     (원탭은 자동 값이 없을 때만 대신 쓰는 길 — 원탭 알림 건너뛰기는 PR 6)
 //   · 같은 입력으로 다시 불려도 같은 결과 (onEventsUploaded 훅 · 위치 보관함이 던지면 다시 넘어오므로). 쓰는 순서는 시각 → 준비 실측 · 이동시간 → 위치 기록 (recordParticipantTimes 끝)
 // 판정은 순수 함수(시험: __tests__/participantTimes.test.ts), 아래 recordParticipantTimes · clearLocationTime이 DB를 읽고 씀
+import { notifyParticipantChanged } from '@/lib/participantSignal';
 import { PREPARE_RECORD_MAX, PREPARE_RECORD_MIN } from '@shared/calc/prepare.ts';
 import { DETECTION_DELAY_MAX_MINUTES, TRAVEL_CORRECTION_MINUTES } from '@/features/location/constants';
 import { isNearTrip, toLatLng, type LatLng } from '@/features/location/geo';
@@ -430,6 +431,7 @@ export async function recordParticipantTimes(input: RecordTimesInput): Promise<R
     );
   }
   if (geo.length) await recordGeoEvents(userId, row, geo);
+  notifyParticipantChanged(); // 출발 · 도착 원탭 · 위치 기록 뒤 홈이 바로 다시 읽음
   return result;
 }
 
