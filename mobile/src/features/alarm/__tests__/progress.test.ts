@@ -22,6 +22,7 @@ const source: MorningSource = {
   travelMinutes: 50,
   travelSource: '길찾기',
   alarms: [alarm('WAKE', '8:00'), alarm('PREPARE', '8:30'), alarm('DEPARTURE', '9:00'), alarm('ARRIVE', '9:50')],
+  prepareStartedAt: null,
   departedAt: null,
   arrivedAt: null,
 };
@@ -46,8 +47,9 @@ describe('오늘 진행 표시줄', () => {
     expect(view(p, '8:40')).toEqual(['WAKE:done:기상:8:03', 'PREPARE:now:준비 중:8:31부터', 'MOVE:next:출발:9:00', 'ARRIVE:next:도착:9:50']);
   });
 
-  it('준비 시작 기록 없이 준비 알람이 지나면 알람 시각부터 준비 중', () => {
-    expect(view(plan(), '8:40')?.[1]).toBe('PREPARE:now:준비 중:8:30부터');
+  it('준비 알람 시각이 지나도 준비 시작 기록이 없으면 준비(다음) — 알람 시각을 보임 (그룹 화면과 같은 규칙)', () => {
+    expect(view(plan(), '8:40')?.[1]).toBe('PREPARE:next:준비:8:30');
+    expect(dayProgressOf(plan(), at('8:40'))?.rail.map((r) => `${r.label}:${r.state}:${r.time}`)[1]).toBe('준비:next:오전 8:30');
   });
 
   it('이동 중', () => {

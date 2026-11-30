@@ -17,7 +17,7 @@ type Props = {
 // 홈 아침 카드 (H01, 이슈 #230) — 첫 일정 · 출발까지 남은 시간 · 지금 나가면 도착 · 여유(지각 위험이면 경고색)
 // 보이는 때는 morning.ts morningCardVisible이 정함 (이 부품은 그리기만)
 export function MorningCard({ plan, current, progress, onPress }: Props) {
-  const view = morningCardView(plan, null, current);
+  const view = morningCardView(plan, current);
   return (
     <Card>
       <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${plan.title} 알람 설정 열기`, progress?.spoken].filter(Boolean).join(' · ')} style={({ pressed }) => pressed && styles.pressed}>

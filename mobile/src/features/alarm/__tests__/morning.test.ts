@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import { formatTime } from '@/lib/format';
 import { kst } from '@/mocks/data';
+import { departNow } from '@shared/calc/depart.ts';
 import { departureNotice } from '@shared/ring-package.ts';
 
 import {
@@ -13,7 +14,6 @@ import {
   morningDay,
   morningDayWord,
   pickMorningSource,
-  toDepartCheck,
   toMorningPlan,
   upcomingNotices,
   wakeAlarmOf,
@@ -39,6 +39,7 @@ const source = (overrides: Partial<MorningSource> = {}): MorningSource => ({
   travelSource: '길찾기',
   alarms: chain(),
   departedAt: null,
+  prepareStartedAt: null,
   arrivedAt: null,
   ...overrides,
 });
@@ -136,18 +137,10 @@ describe('다음 알림', () => {
   });
 });
 
-describe('지금 나가면', () => {
-  it('도착 = 지금 + 이동, 여유 = 약속 − 도착 (서버 departNow와 같음)', () => {
-    const check = toDepartCheck({ appointmentAt: at('10:00'), travelMinutes: 50, source: '길찾기', now: at('8:30') });
-    expect([formatTime(check.arriveAt), check.slackMinutes, check.status, check.travelMinutes, check.source, formatTime(check.checkedAt)]).toEqual(['오전 9:20', 40, 'COMFORT', 50, '길찾기', '오전 8:30']);
-    expect(toDepartCheck({ appointmentAt: at('10:00'), travelMinutes: 50, source: '', now: at('9:05') })).toMatchObject({ slackMinutes: 5, status: 'TIGHT' });
-    expect(toDepartCheck({ appointmentAt: at('10:00'), travelMinutes: 50, source: '', now: at('9:10') })).toMatchObject({ slackMinutes: 0, status: 'TIGHT' }); // 딱 맞으면 빠듯
-    expect(toDepartCheck({ appointmentAt: at('10:00'), travelMinutes: 50, source: '', now: at('9:11') })).toMatchObject({ slackMinutes: -1, status: 'LATE_RISK' });
-  });
-
+describe('지금 나가면 글자', () => {
   it('카드 글자는 서버 출발 알림 글자(departureNotice)와 같음 — 여유 · 여유 없음 · 늦어요 · 1시간 넘는 여유', () => {
     for (const hhmm of ['8:30', '9:10', '9:25', '7:00']) {
-      const check = toDepartCheck({ appointmentAt: at('10:00'), travelMinutes: 50, source: '', now: at(hhmm) });
+      const check = departNow({ appointmentAt: at('10:00'), travelMinutes: 50, now: at(hhmm) });
       const server = departureNotice({ departAt: at(hhmm), appointmentAt: at('10:00'), travelMinutes: 50, timeZone: 'Asia/Seoul' });
       expect(departNowLine(check.arriveAt, check.slackMinutes)).toBe(server);
     }
@@ -162,34 +155,26 @@ describe('카드에 그릴 글자', () => {
   // 이슈 #230 완료 기준의 보기: 출발까지 1시간 10분 · 지금 나가면 9:47 도착(여유 13분)
   const example = plan({ departAt: at('9:40'), travelMinutes: 77 });
 
-  it('이슈 보기 그대로: 출발까지 1시간 10분 · 지금 나가면 오전 9:47 도착 · 여유 13분 · 여유', () => {
-    const view = morningCardView(example, null, at('8:30'));
+  it('이슈 보기 그대로: 출발까지 1시간 10분 · 지금 나가면 오전 9:47 도착 · 여유 13분', () => {
+    const view = morningCardView(example, at('8:30'));
     expect(view).toEqual({
       summary: '오전 10:00 팀 주간회의 · 세종대학교',
       untilDepart: '출발까지 1시간 10분',
       nowLine: '지금 나가면 오전 9:47 도착 · 여유 13분',
       status: 'COMFORT',
-      statusLabel: '여유',
-      travelLine: '이동 77분 · 길찾기',
     });
   });
 
-  it('마지막으로 다시 확인한 이동분이 있으면 그 값으로 셈하고 확인 시각을 붙임, 도착 · 여유는 지금 기준', () => {
-    const check = toDepartCheck({ appointmentAt: at('10:00'), travelMinutes: 60, source: '길찾기', now: at('8:31') });
-    const view = morningCardView(example, check, at('8:40'));
-    expect(view).toMatchObject({ nowLine: '지금 나가면 오전 9:40 도착 · 여유 20분', travelLine: '이동 60분 · 길찾기 · 오전 8:31 확인', untilDepart: '출발까지 1시간' });
-  });
-
   it('빠듯 · 지각 위험은 글자로 구분하고 출발이 지나면 안내 문구', () => {
-    expect(morningCardView(example, null, at('8:40'))).toMatchObject({ status: 'TIGHT', statusLabel: '빠듯', nowLine: '지금 나가면 오전 9:57 도착 · 여유 3분' });
-    expect(morningCardView(example, null, at('8:46'))).toMatchObject({ status: 'LATE_RISK', statusLabel: '지각 위험', nowLine: '지금 나가면 오전 10:03 도착 · 3분 늦어요' });
-    expect(morningCardView(example, null, at('9:40')).untilDepart).toBe('지금 출발할 시간이에요');
-    expect(morningCardView(example, null, at('9:50')).untilDepart).toBe('출발 시각이 지났어요');
+    expect(morningCardView(example, at('8:40'))).toMatchObject({ status: 'TIGHT', nowLine: '지금 나가면 오전 9:57 도착 · 여유 3분' });
+    expect(morningCardView(example, at('8:46'))).toMatchObject({ status: 'LATE_RISK', nowLine: '지금 나가면 오전 10:03 도착 · 3분 늦어요' });
+    expect(morningCardView(example, at('9:40')).untilDepart).toBe('지금 출발할 시간이에요');
+    expect(morningCardView(example, at('9:50')).untilDepart).toBe('출발 시각이 지났어요');
   });
 
-  it('출발 알람이 없으면 출발까지 줄이 없음, 장소가 없으면 시각 · 제목만, 이동 출처가 비면 이동분만', () => {
-    const view = morningCardView(plan({ departAt: null, place: '', travelSource: '' }), null, at('8:30'));
-    expect(view).toMatchObject({ untilDepart: null, summary: '오전 10:00 팀 주간회의', travelLine: '이동 50분' });
+  it('출발 알람이 없으면 출발까지 줄이 없음, 장소가 없으면 시각 · 제목만', () => {
+    const view = morningCardView(plan({ departAt: null, place: '', travelSource: '' }), at('8:30'));
+    expect(view).toMatchObject({ untilDepart: null, summary: '오전 10:00 팀 주간회의' });
   });
 });
 

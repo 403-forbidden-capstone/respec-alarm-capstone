@@ -82,9 +82,9 @@ export function mockWakeRow(personId: string, now: Date, tripVisible = false): W
     const first = myFirstAlarm();
     const base = { user_id: 'me', is_me: true, wake_alarm_at: iso(first), wake_confirmed_at: null as string | null, ...trip(null, null) };
     if (beforeToday) return { ...base, wake_status: 'SCHEDULED' };
-    const { arriveAt, departAt, wakeAt } = myTrip(now);
-    const woke = wakeAt ?? departAt ?? arriveAt;
-    const tripRow = trip(departAt, arriveAt);
+    const { arriveAt, departAt, prepareStartedAt, wakeAt } = myTrip(now);
+    const woke = wakeAt ?? prepareStartedAt ?? departAt ?? arriveAt; // 준비 시작 기록이 있으면 일어난 것 (그룹 wokeRow와 같음)
+    const tripRow = { ...trip(departAt, arriveAt), prepare_started_at: tripVisible && prepareStartedAt ? iso(prepareStartedAt) : null };
     if (woke) return { ...base, ...tripRow, wake_status: 'CONFIRMED', wake_confirmed_at: iso(woke) };
     if (db.wake.phase === 'ringing') return { ...base, wake_status: 'RINGING' };
     if (db.wake.phase === 'observing' || db.wake.phase === 'prompt') return { ...base, wake_status: 'DISMISSED' };
@@ -115,11 +115,11 @@ export function mockWakeRow(personId: string, now: Date, tripVisible = false): W
 
 export const isTripScenario = () => scenarioTime() === 'moving' || scenarioTime() === 'arrived';
 
-// 내 하루의 기상 · 출발 · 도착 시각 — 직접 만든 기록(db.me)이 먼저, 없으면 '이동 중' · '도착' 시각의 시나리오 값. 시나리오 값은 지금(now) 이후면 아직 안 일어난 일이라 뺌 (홈 이동 중 줄 · 그룹 내 줄이 같이 읽음)
-export function myTrip(current: Date = clockNow()): { wakeAt: Date | null; departAt: Date | null; arriveAt: Date | null } {
+// 내 하루의 기상 · 준비 시작 · 출발 · 도착 시각 — 직접 만든 기록(db.me)이 먼저, 없으면 '이동 중' · '도착' 시각의 시나리오 값. 시나리오 값은 지금(now) 이후면 아직 안 일어난 일이라 뺌 (홈 이동 중 줄 · 그룹 내 줄이 같이 읽음)
+export function myTrip(current: Date = clockNow()): { wakeAt: Date | null; prepareStartedAt: Date | null; departAt: Date | null; arriveAt: Date | null } {
   const preset = isTripScenario() ? ME_TRIP : null;
   const past = (d: Date | null | undefined) => (d && d.getTime() <= current.getTime() ? d : null);
-  return { wakeAt: db.me.wakeAt ?? past(preset?.wakeAt), departAt: db.me.departAt ?? past(preset?.departAt), arriveAt: db.me.arriveAt ?? past(preset?.arriveAt) };
+  return { wakeAt: db.me.wakeAt ?? past(preset?.wakeAt), prepareStartedAt: db.me.prepareStartedAt ?? null, departAt: db.me.departAt ?? past(preset?.departAt), arriveAt: db.me.arriveAt ?? past(preset?.arriveAt) };
 }
 
 // 그 줄의 화면 글자 (시험이 씀 — 화면은 social/api의 mockWakeRows로 읽음)

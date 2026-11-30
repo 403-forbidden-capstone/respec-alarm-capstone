@@ -7,12 +7,10 @@ import { hasEarlierWake } from '@shared/calc/wake.ts';
 import { addDays, addMinutes, formatDuration, formatTime, minutesBetween, startOfDay } from '@/lib/format';
 
 import { isEvening } from './schedule';
-import type { AlarmTime, DepartCheck, MorningPlan } from './types';
+import type { AlarmTime, MorningPlan } from './types';
 
 // 출발 시각이 지나도 카드를 이만큼 더 둠 — 늦게 나서는 사람에게 지각 위험을 계속 보여 줌 (작성자 판단 — 이슈 #230)
 export const MORNING_CARD_GRACE_MINUTES = 30;
-
-export const DEPART_STATUS_LABEL: Record<DepartStatus, string> = { COMFORT: '여유', TIGHT: '빠듯', LATE_RISK: '지각 위험' };
 
 // "오늘 첫 일정"을 고를 날 — 홈과 같음: 낮에는 오늘, 저녁(18시~)에는 내일 (새벽 약속의 기상 알람은 전날 밤에 울림)
 export function morningDay(current: Date): Date {
@@ -31,6 +29,7 @@ export type MorningSource = {
   travelMinutes: number;
   travelSource: string;
   alarms: readonly AlarmTime[]; // 이 약속의 알람 (꺼진 것 포함)
+  prepareStartedAt: Date | null; // 준비 시작 기록 (appointment_participants.prepare_started_at)
   departedAt: Date | null;
   arrivedAt: Date | null;
 };
@@ -46,7 +45,7 @@ export function pickMorningSource<T extends Pick<MorningSource, 'appointmentId' 
   return [...withWake].sort((x, y) => x.at.getTime() - y.at.getTime()).find((x) => !hasEarlierWake(x.at, wakes, x.appointmentId)) ?? null;
 }
 
-export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | null, prepareStartedAt: Date | null = null): MorningPlan | null {
+export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | null): MorningPlan | null {
   const wake = wakeAlarmOf(source);
   if (!wake) return null;
   const when = (kind: AlarmTime['kind']) => source.alarms.find((x) => x.kind === kind && x.enabled)?.at ?? null;
@@ -63,7 +62,7 @@ export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | nul
     travelMinutes: source.travelMinutes,
     travelSource: source.travelSource,
     wakeConfirmedAt,
-    prepareStartedAt,
+    prepareStartedAt: source.prepareStartedAt,
     departedAt: source.departedAt,
     arrivedAt: source.arrivedAt,
   };
@@ -116,12 +115,6 @@ export function upcomingNotices(plan: Pick<MorningPlan, 'prepareAt' | 'departAt'
 // 지금 나가면
 // ---------------------------------------------------------------------------
 
-// 지금(now)에 나서면 — 도착 = 지금 + 이동, 여유 = 약속 − 도착. 실데이터는 alarm-suggest로 이동분을 새로 구한 뒤 이 함수로 계산
-export function toDepartCheck(input: { appointmentAt: Date; travelMinutes: number; source: string; now: Date }): DepartCheck {
-  const { arriveAt, slackMinutes, status } = departNow({ appointmentAt: input.appointmentAt, travelMinutes: input.travelMinutes, now: input.now });
-  return { travelMinutes: input.travelMinutes, source: input.source, arriveAt, slackMinutes, status, checkedAt: input.now };
-}
-
 // "지금 나가면 오전 9:47 도착 · 여유 13분" — 서버 출발 알림 글자(_shared/ring-package.ts departureNotice)와 같은 모양 (shared.test.ts가 같은 글자인지 봄)
 export function departNowLine(arriveAt: Date, slackMinutes: number): string {
   const slack = slackMinutes > 0 ? `여유 ${formatDuration(slackMinutes)}` : slackMinutes === 0 ? '여유 없음' : `${formatDuration(-slackMinutes)} 늦어요`;
@@ -133,22 +126,16 @@ export type MorningCardView = {
   untilDepart: string | null; // 출발까지 1시간 10분 / 지금 출발할 시간이에요 / 출발 시각이 지났어요 / 출발 알람이 꺼져 있으면 null
   nowLine: string; // 지금 나가면 오전 9:47 도착 · 여유 13분
   status: DepartStatus;
-  statusLabel: string; // 여유 · 빠듯 · 지각 위험
-  travelLine: string; // 이동 50분 · 길찾기 · 오전 8:31 확인
 };
 
-// 카드에 그릴 글자. 이동분은 마지막으로 확인한 값(check)이 있으면 그것, 없으면 저장된 값 — 도착 · 여유는 늘 지금(current) 기준으로 다시 셈
-export function morningCardView(plan: MorningPlan, check: DepartCheck | null, current: Date): MorningCardView {
-  const travelMinutes = check?.travelMinutes ?? plan.travelMinutes;
-  const source = check?.source ?? plan.travelSource;
-  const now = departNow({ appointmentAt: plan.at, travelMinutes, now: current });
+// 카드에 그릴 글자. 이동분은 저장된 값, 도착 · 여유는 늘 지금(current) 기준으로 다시 셈
+export function morningCardView(plan: MorningPlan, current: Date): MorningCardView {
+  const now = departNow({ appointmentAt: plan.at, travelMinutes: plan.travelMinutes, now: current });
   const until = plan.departAt ? minutesBetween(current, plan.departAt) : null;
   return {
     summary: [`${formatTime(plan.at)} ${plan.title}`, plan.place].filter(Boolean).join(' · '),
     untilDepart: until == null ? null : until > 0 ? `출발까지 ${formatDuration(until)}` : until === 0 ? '지금 출발할 시간이에요' : '출발 시각이 지났어요',
     nowLine: departNowLine(now.arriveAt, now.slackMinutes),
     status: now.status,
-    statusLabel: DEPART_STATUS_LABEL[now.status],
-    travelLine: [`이동 ${travelMinutes}분`, source, check ? `${formatTime(check.checkedAt)} 확인` : ''].filter(Boolean).join(' · '),
   };
 }

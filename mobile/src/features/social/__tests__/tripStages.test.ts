@@ -203,7 +203,7 @@ describe('웹 미리보기 이동 중 · 도착 장면 (가짜 데이터)', () =
   it('이동 중 09:10 장면 — 나는 출발했고 아직 도착 전', () => {
     setScenarioTime('moving');
     try {
-      expect(myTrip(kst(22, 550))).toEqual({ wakeAt: kst(22, 431), departAt: kst(22, 535), arriveAt: null });
+      expect(myTrip(kst(22, 550))).toEqual({ wakeAt: kst(22, 431), prepareStartedAt: null, departAt: kst(22, 535), arriveAt: null });
     } finally {
       setScenarioTime('morning');
     }

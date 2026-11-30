@@ -119,12 +119,12 @@ export async function loadAppointmentRowsSince(userId: string, since: string): P
 }
 
 // [from, to) 안 약속의 내 참여 조건 — 하루 일정 한 줄(H01)과 오늘 첫 일정(기상 후 아침 흐름)이 같이 읽음.
-//   알람은 종류 · 시각 · 켜짐까지, 참여 조건은 예상 이동 · 출처 · 출발 기록까지 (오늘 첫 일정 = 켜진 기상 알람이 붙은 가장 이른 약속)
+//   알람은 종류 · 시각 · 켜짐까지, 참여 조건은 예상 이동 · 출처 · 준비 시작 · 출발 기록까지 (오늘 첫 일정 = 켜진 기상 알람이 붙은 가장 이른 약속)
 async function fetchDayRows(userId: string, from: string, to: string) {
   const { data, error } = await supabase
     .from('appointment_participants')
     .select(
-      'participant_id, est_travel_minutes, travel_source, departed_at, arrived_at, appointments!inner(appointment_id, title, appointment_at, dest_name, importance), alarms(alarm_id, alarm_type, scheduled_at, is_enabled)',
+      'participant_id, est_travel_minutes, travel_source, prepare_started_at, departed_at, arrived_at, appointments!inner(appointment_id, title, appointment_at, dest_name, importance), alarms(alarm_id, alarm_type, scheduled_at, is_enabled)',
     )
     .eq('user_id', userId)
     .gte('appointments.appointment_at', from)

@@ -182,6 +182,7 @@ export async function getMorningPlan(): Promise<MorningPlan | null> {
       travelMinutes: a.travelMinutes,
       travelSource: a.travelSource,
       alarms: a.enabled ? a.alarms : a.alarms.map((x) => ({ ...x, enabled: false })), // 일정 전체를 끈 가짜 일정은 알람도 꺼진 것으로 (실데이터는 알람마다 꺼짐)
+      prepareStartedAt: myTrip().prepareStartedAt,
       departedAt: myTrip().departAt,
       arrivedAt: myTrip().arriveAt,
     }));

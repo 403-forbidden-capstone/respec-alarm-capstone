@@ -73,6 +73,7 @@ afterEach(() => {
   db.wake = { alarmId: null, phase: 'idle', ringAt: null, dismissedAt: null, usage: 0, recent: 0 };
   db.events.length = 0;
   db.me.wakeAt = null;
+  db.me.prepareStartedAt = null;
   for (const id of Object.keys(db.wakeConfirmations)) delete db.wakeConfirmations[id];
 });
 
