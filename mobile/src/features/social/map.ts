@@ -79,7 +79,10 @@ export function wakeStateOf(row: WakeRow | undefined, dayHasRows: boolean, curre
   if (!dayHasRows) return NO_APPOINTMENT_STATE;
   if (!row) return NOT_SHARED_STATE;
   const time = (value: string | null | undefined) => (value ? formatTime(at(value)) : '');
-  switch (wakePhaseOf(row, current, at)) {
+  // 서버 단계가 SCHEDULED여도 알람 시각이 지났으면 울림으로 봄 — 울림 기록(alarm_events TRIGGERED)이 폰에서 늦게 올라오면 서버는 한동안 SCHEDULED라
+  //   알람 시각이 지나도 회색 '취침 중'이고 깨우기 버튼이 없었음. @shared/group-wake-state.ts는 서버 그룹 안내와 같이 쓰는 파일이라 여기서만 바꿈 (RANG = 해제 · 미확인과 같은 '알람 울림 · 기상 확인 전')
+  const phaseRow = row.wake_status === 'SCHEDULED' && row.wake_alarm_at && at(row.wake_alarm_at).getTime() <= current.getTime() ? { ...row, wake_status: 'RANG' } : row;
+  switch (wakePhaseOf(phaseRow, current, at)) {
     case 'ARRIVED':
       return { stage: 'ARRIVED', text: `도착 · ${time(row.arrived_at)}`, dot: 'ok', woke: true };
     case 'MOVING':

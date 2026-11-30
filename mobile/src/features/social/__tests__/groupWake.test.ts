@@ -66,6 +66,13 @@ describe('6단계 → 화면 3단계 (7-13 · 7-15 · 7-17 · 7-18 · 7-38 · 7-
     });
   });
 
+  it('서버가 아직 SCHEDULED라고 해도 알람 시각이 지났으면(지금 = 가짜 시계) 울림 · 깨우기 버튼이 나오는 RANG', () => {
+    const past = '2025-05-21T10:00:00.000Z'; // 가짜 시계(2025-05-21 22:55Z)보다 앞
+    const future = '2025-05-22T03:00:00.000Z';
+    expect(wakeStateOf(row(SUYEON, { wake_alarm_at: past }), true)).toMatchObject({ stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'rang', woke: false });
+    expect(wakeStateOf(row(SUYEON, { wake_alarm_at: future }), true)).toMatchObject({ stage: 'SCHEDULED', dot: 'sleep' });
+  });
+
   it('약속은 있는데 알람이 없거나 기상 알람을 꺼 둠 → "알람 없음" 한 가지 (7-18)', () => {
     expect(wakeStateOf(row(SUYEON, { wake_status: 'NO_ALARM', wake_alarm_at: null }), true)).toMatchObject({ stage: 'NO_ALARM', text: '알람 없음' });
   });

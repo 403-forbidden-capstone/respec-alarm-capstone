@@ -3,6 +3,7 @@ package expo.modules.alarmcore
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import org.json.JSONObject
 
 // 알람 한 개의 흐름(예약 → 울림 → 미루기 · 다시 울림 · 해제 · 취소)을 한곳에서 처리함
@@ -70,11 +71,25 @@ object AlarmController {
     return STATUS_SCHEDULED
   }
 
-  /** JS의 ringNow — 예약처럼 저장했다가 바로 울림 (시험용). 같은 id가 있으면 덮어씀 */
+  /**
+   * JS의 ringNow — 저장하고 정확한 알람(지금 + 1초)으로 걸어 기존 알람 수신 경로(AlarmReceiver → fire)로 울림. 같은 id가 있으면 덮어씀 (같은 PendingIntent 규칙)
+   * 소리 서비스를 여기서 바로 띄우지 않는 이유: 백그라운드(푸시 · 헤드리스 작업)에서는 Android 12+가 포그라운드 서비스 시작을 막지만 정확한 알람 수신은 예외라서
+   * 이미 저장된 같은 알람의 미루기 횟수는 이어받음 (친구 울림이 미룬 알람의 횟수 · 음성 단계를 0으로 되돌리지 않게). 걸지 못하면(정확한 알람 권한 없음 등) 던지고 저장은 되돌림
+   */
   fun ringNow(context: Context, payload: String) {
-    val alarm = StoredAlarm.fromJson(JSONObject(payload))
-    AlarmStorage.save(context, alarm.copy(nextRingAt = System.currentTimeMillis()))
-    fire(context, alarm.alarmId)
+    val incoming = StoredAlarm.fromJson(JSONObject(payload))
+    val existing = AlarmStorage.get(context, incoming.alarmId)
+    val alarm = incoming.copy(
+      snoozeCount = RingNowRules.carriedSnoozeCount(existing?.snoozeCount, incoming.snoozeCount),
+      nextRingAt = System.currentTimeMillis() + RingNowRules.DELAY_MILLIS,
+    )
+    AlarmStorage.save(context, alarm)
+    try {
+      AlarmScheduler.schedule(context, alarm)
+    } catch (error: Exception) {
+      if (existing != null) AlarmStorage.save(context, existing) else AlarmStorage.remove(context, alarm.alarmId)
+      throw error
+    }
   }
 
   // --- 개발 화면(dev/alarm-test) AI 음성 시험 — 시험 알람 id(VoiceTest.ALARM_ID_PREFIX)만 받음. 운영 알람의 단계 · 미루기 판단은 그대로 ---
@@ -146,9 +161,9 @@ object AlarmController {
       ringing = plan.sound,
       nextRingAt = now,
     )
-    AlarmEventLog.append(context, id, current.type, "TRIGGERED", sequenceNo = ringCount)
-
+    // 울림(TRIGGERED) 기록은 실제로 알린 때만 — 소리 있는 알람은 소리 서비스를 띄운 뒤(아래), 일정 알림은 알리기 전에
     if (!plan.sound) {
+      AlarmEventLog.append(context, id, current.type, "TRIGGERED", sequenceNo = ringCount)
       // 일정 알림은 한 번 알리면 끝 (미루기 · 다시 울림 없음). 원탭 응답은 알림이 인텐트에 실어 가짐
       // 예전 APK가 걸어 둔 준비 시작 · 출발 알림은 고정 문장을 Android TTS로 한 번 읽음 (BriefingRules.simple) — 서비스를 못 띄우거나 TTS가 실패해도 알림 · 기록은 그대로
       val speak = BriefingRules.speaksOnNotice(current.type, plansSound = plan.sound)
@@ -172,9 +187,16 @@ object AlarmController {
       }
     }
     AlarmStorage.save(context, next)
-    // 서비스를 못 띄우면(시스템이 막음 등) 이번 울림은 끝난 것으로 치고, 걸어 둔 다시 울림은 그대로 이어 감
-    val started = runCatching { AlarmPlaybackService.start(context, id) }.isSuccess
-    if (!started) onRingTimeout(context, id, ringCount)
+    // 서비스를 못 띄우면(시스템이 막음 등) 이번 울림은 끝난 것으로 치고(울림 기록도 안 남김), 걸어 둔 다시 울림은 그대로 이어 감
+    // 앱(JS)은 ringNow 뒤 getRinging으로 울림이 시작됐는지 보고 안 울렸으면 로컬 알림으로 대신함 (친구 깨우기)
+    val started = runCatching { AlarmPlaybackService.start(context, id) }
+      .onFailure { Log.w("AlarmController", "소리 서비스를 못 띄움: $id", it) }
+      .isSuccess
+    if (started) {
+      AlarmEventLog.append(context, id, current.type, "TRIGGERED", sequenceNo = ringCount)
+    } else {
+      onRingTimeout(context, id, ringCount)
+    }
   }
 
   /**

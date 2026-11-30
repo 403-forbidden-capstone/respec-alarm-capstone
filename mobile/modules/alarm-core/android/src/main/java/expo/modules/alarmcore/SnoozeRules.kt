@@ -65,3 +65,12 @@ internal object SnoozeRules {
     return "$period $hour12:${minute.toString().padStart(2, '0')}"
   }
 }
+
+// ringNow(친구 깨우기 · 시험)의 규칙
+internal object RingNowRules {
+  // 지금 + 이만큼 뒤 정확한 알람(setAlarmClock)으로 걸어 기존 알람 수신 경로로 울림 — 백그라운드에서 소리 서비스를 직접 띄우면 Android 12+가 막지만 정확한 알람 수신은 예외
+  const val DELAY_MILLIS = 1_000L
+
+  /** 이미 저장된 같은 id 알람이 있으면 그 미루기 횟수를 이어받음 (친구 울림이 미룬 알람의 횟수 · 음성 단계를 0으로 되돌리지 않게). 없으면 꾸러미 값 */
+  fun carriedSnoozeCount(existing: Int?, incoming: Int): Int = existing ?: incoming
+}
