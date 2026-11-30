@@ -18,7 +18,7 @@ export type WakeStage = 'SCHEDULED' | 'RANG' | 'WOKE' | 'PREPARING' | 'PREP_SCHE
 export type WakeState = {
   stage: WakeStage;
   text: string; // 기상 완료 · 오전 8:08
-  dot: WakeDot | null; // 색 점 — 공유 안 함 · 약속 없는 날은 없음
+  dot: WakeDot | null; // 색 점(sleep 회색 z · rang 노랑 z · ok 초록 · mid 파랑 · move 보라) — 공유 안 함 · 약속 없는 날은 없음
   woke: boolean;
 };
 

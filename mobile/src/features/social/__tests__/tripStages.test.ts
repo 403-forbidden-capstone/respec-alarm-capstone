@@ -32,7 +32,7 @@ describe('wakeStateOf — 준비 중 · 출발 · 도착 (11/19)', () => {
   });
 
   it('출발 시각만 있으면 이동 중', () => {
-    expect(wakeStateOf(row({ departed_at: DEPARTED, trip_visible: true }), true)).toEqual({ stage: 'DEPARTED', text: '이동 중 · 오전 8:15 출발', dot: 'mid', woke: true });
+    expect(wakeStateOf(row({ departed_at: DEPARTED, trip_visible: true }), true)).toEqual({ stage: 'DEPARTED', text: '이동 중 · 오전 8:15 출발', dot: 'move', woke: true });
   });
 
   it('기상 확인 전이어도 출발 · 도착 시각이 있으면 그것을 보임', () => {

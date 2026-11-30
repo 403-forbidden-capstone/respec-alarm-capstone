@@ -50,14 +50,14 @@ beforeEach(() => {
 describe('6단계 → 화면 3단계 (7-13 · 7-15 · 7-17 · 7-18 · 7-38 · 7-42)', () => {
   it('울림 · 해제 · 미확인은 모두 RANG(점 zz) — 울리는 중만 글자가 다르고, 해제만 한 것(7-15)도 기상 완료가 아님', () => {
     expect(['RINGING', 'DISMISSED', 'MISSED'].map(stageOf)).toEqual(['RANG', 'RANG', 'RANG']);
-    expect(wakeStateOf(row(SUYEON, { wake_status: 'RINGING' }), true)).toMatchObject({ stage: 'RANG', text: '알람 울리는 중', dot: 'zz', woke: false });
+    expect(wakeStateOf(row(SUYEON, { wake_status: 'RINGING' }), true)).toMatchObject({ stage: 'RANG', text: '알람 울리는 중', dot: 'rang', woke: false });
     for (const wake_status of ['DISMISSED', 'MISSED']) {
-      expect(wakeStateOf(row(SUYEON, { wake_status }), true)).toMatchObject({ stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'zz', woke: false });
+      expect(wakeStateOf(row(SUYEON, { wake_status }), true)).toMatchObject({ stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'rang', woke: false });
     }
   });
 
   it('취침 중은 "취침 중 · 오전 8:50 알람"(점 zz), 기상 완료는 "기상 완료 · 오전 8:08"(점 ok)', () => {
-    expect(wakeStateOf(row(SUYEON), true)).toMatchObject({ stage: 'SCHEDULED', text: '취침 중 · 오전 8:50 알람', dot: 'zz', woke: false });
+    expect(wakeStateOf(row(SUYEON), true)).toMatchObject({ stage: 'SCHEDULED', text: '취침 중 · 오전 8:50 알람', dot: 'sleep', woke: false });
     expect(wakeStateOf(row(SUYEON, { wake_status: 'CONFIRMED', wake_confirmed_at: '2026-10-19T23:08:00.000Z' }), true)).toMatchObject({
       stage: 'WOKE',
       text: '기상 완료 · 오전 8:08',

@@ -72,7 +72,7 @@ export const alarmLine = (alarmAt: Date | null) => (alarmAt ? `${formatTime(alar
 //   위가 우선: 도착 · 출발 시각 → 준비 시작 시각(준비 알람 해제 체크) → 알람 기준 글자. '준비 중'은 짐작이 아니라 준비 시작 체크가 있을 때만 —
 //   기상 확인 뒤 준비 시작 체크 전에는 출발 · 도착 공유를 켰어도 '기상 완료'. 출발 · 도착 · 준비 시작은 기상 확인 전이어도 보임. 색 + 글자를 같이 (14-파)
 //   기상 알람이 없는 날(NO_ALARM)은 출발 · 도착 공유를 켠 사람의 준비 알람 시각을 '준비 알람 오후 5:10'(점 없음)으로, 그 밖엔 '알람 없음'
-//   점: 일어나기 전(취침 · 울림 · 확인 전) = 'z', 진행 중(준비 · 출발) = 파랑, 끝(기상 완료 · 도착) = 초록 (목업 memberState)
+//   점: 취침 중 = 회색 z, 알람 울림 · 확인 전 = 노란 z, 준비 중 = 파랑, 출발 · 이동 중 = 보라, 끝(기상 완료 · 도착) = 초록 (목업 memberState)
 //   해제와 미확인은 같은 '알람 울림 · 기상 확인 전' — 미확인 글자 · 미루기 횟수는 본인만 (7-바)
 //   dayHasRows = 함수가 그날 줄을 하나라도 줬는지 (나는 늘 나오니 비었으면 그 그룹 약속이 없는 날, D57)
 export function wakeStateOf(row: WakeRow | undefined, dayHasRows: boolean, current: Date = now()): WakeState {
@@ -83,20 +83,20 @@ export function wakeStateOf(row: WakeRow | undefined, dayHasRows: boolean, curre
     case 'ARRIVED':
       return { stage: 'ARRIVED', text: `도착 · ${time(row.arrived_at)}`, dot: 'ok', woke: true };
     case 'MOVING':
-      return { stage: 'DEPARTED', text: `이동 중 · ${time(row.departed_at)} 출발`, dot: 'mid', woke: true };
+      return { stage: 'DEPARTED', text: `이동 중 · ${time(row.departed_at)} 출발`, dot: 'move', woke: true };
     case 'DEPARTED':
-      return { stage: 'DEPARTED', text: `출발 · ${time(row.departed_at)}`, dot: 'mid', woke: true };
+      return { stage: 'DEPARTED', text: `출발 · ${time(row.departed_at)}`, dot: 'move', woke: true };
     case 'PREPARING':
       return { stage: 'PREPARING', text: `준비 중 · ${time(row.prepare_started_at)} 시작`, dot: 'mid', woke: true };
     case 'WOKE':
       return { stage: 'WOKE', text: row.wake_confirmed_at ? `기상 완료 · ${time(row.wake_confirmed_at)}` : '기상 완료', dot: 'ok', woke: true };
     case 'RINGING':
-      return { stage: 'RANG', text: '알람 울리는 중', dot: 'zz', woke: false };
+      return { stage: 'RANG', text: '알람 울리는 중', dot: 'rang', woke: false };
     case 'RANG':
-      return { stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'zz', woke: false };
+      return { stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'rang', woke: false };
     case 'SCHEDULED': {
       const line = alarmLine(row.wake_alarm_at ? at(row.wake_alarm_at) : null);
-      return { stage: 'SCHEDULED', text: line ? `취침 중 · ${line}` : '취침 중', dot: 'zz', woke: false };
+      return { stage: 'SCHEDULED', text: line ? `취침 중 · ${line}` : '취침 중', dot: 'sleep', woke: false };
     }
     case 'PREP_SCHEDULED':
       return { stage: 'PREP_SCHEDULED', text: `준비 알람 ${time(row.prepare_alarm_at)}`, dot: null, woke: false };

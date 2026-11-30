@@ -4,7 +4,7 @@ import { colors, size } from '@/theme';
 
 import { Text } from './Text';
 
-export type WakeDot = 'ok' | 'mid' | 'zz'; // 기상 확인 · 준비 중 · 아직 자는 중
+export type WakeDot = 'sleep' | 'rang' | 'ok' | 'mid' | 'move'; // 취침 중(회색 z) · 알람 울림 · 확인 전(노랑 z) · 기상 완료 · 도착(초록) · 준비 중(파랑) · 출발 · 이동 중(보라)
 
 type Props = {
   initial: string; // 이름 첫 글자
@@ -20,12 +20,12 @@ export function Avatar({ initial, small, dot }: Props) {
       <Text variant={small ? 'label' : 'small'} tone="ink" weight={600}>
         {initial}
       </Text>
-      {dot === 'zz' ? (
-        <Text variant="caption" weight={700} style={styles.zz}>
+      {dot === 'sleep' || dot === 'rang' ? (
+        <Text variant="caption" weight={700} style={[styles.zz, { color: dot === 'sleep' ? colors.sleep : colors.zz }]}>
           z
         </Text>
       ) : dot ? (
-        <View style={[styles.dot, { backgroundColor: dot === 'ok' ? colors.ok : colors.mid }]} />
+        <View style={[styles.dot, { backgroundColor: dot === 'ok' ? colors.ok : dot === 'move' ? colors.move : colors.mid }]} />
       ) : null}
     </View>
   );
@@ -43,5 +43,5 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: colors.card,
   },
-  zz: { position: 'absolute', top: -6, right: -2, color: colors.zz, fontSize: 11 },
+  zz: { position: 'absolute', top: -6, right: -2, fontSize: 11 },
 });

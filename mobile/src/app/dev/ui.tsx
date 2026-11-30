@@ -26,7 +26,7 @@ import { colors, radius } from '@/theme';
 
 // 개발용 UI 견본 — 탭에는 없고 주소로만 들어옴: /dev/ui (앱은 respecalarm://dev/ui)
 // 목업과 나란히 놓고 색 · 글꼴 · 간격이 같은지 보는 화면
-const SWATCHES = ['bg', 'card', 'line', 'chip', 'ink', 'sub', 'faint', 'ok', 'mid', 'zz', 'warn'] as const;
+const SWATCHES = ['bg', 'card', 'line', 'chip', 'ink', 'sub', 'faint', 'ok', 'mid', 'zz', 'sleep', 'move', 'warn'] as const;
 
 export default function UiSampleScreen() {
   const [on, setOn] = useState(true);
@@ -115,7 +115,9 @@ export default function UiSampleScreen() {
         <View style={styles.people}>
           <Avatar initial="수" dot="ok" />
           <Avatar initial="지" dot="mid" />
-          <Avatar initial="준" dot="zz" />
+          <Avatar initial="준" dot="rang" />
+          <Avatar initial="민" dot="sleep" />
+          <Avatar initial="혜" dot="move" />
           <Avatar initial="나" small />
         </View>
         <Text variant="small">화면 사용 1.4분 / 기준 1분</Text>
