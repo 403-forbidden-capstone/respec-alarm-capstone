@@ -11,7 +11,7 @@
 //   confirmed: 확인 시트에서 "바꾸기"를 눌렀거나 되돌리기처럼 확인 없이 바로 저장 (앱 UpdateOptions.confirmed) — 아니면 늦춰지는 알람이 있을 때 저장하지 않고 needs_confirm으로 돌려줌
 import { EDIT_SCOPES, type AppointmentPatch, type EditScope } from './edit.ts';
 import { IMPORTANCES, readRecurrence } from './draft.ts';
-import type { Reader } from './read.ts';
+import { parseIso, type Reader } from './read.ts';
 
 export const EDIT_ACTIONS = ['UPDATE', 'DELETE', 'RESTORE', 'LEAVE'] as const;
 export type EditAction = (typeof EDIT_ACTIONS)[number];
@@ -36,7 +36,7 @@ function readDestination(parent: Reader): { name: string; lat?: number; lng?: nu
 // 글자 그대로 둠 — Date로 바꾸면 마이크로초가 잘림
 function readVersion(r: Reader): string | undefined {
   const value = r.string('expected_updated_at', { max: 40 });
-  if (value !== undefined && !Number.isFinite(Date.parse(value))) r.problemAt('expected_updated_at', '시각 형식이 아니에요');
+  if (value !== undefined && !parseIso(value)) r.problemAt('expected_updated_at', '시각은 오프셋이 있는 ISO 8601이어야 해요 (예: 2026-10-20T10:00:00+09:00)');
   return value;
 }
 
