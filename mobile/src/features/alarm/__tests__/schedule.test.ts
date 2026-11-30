@@ -44,11 +44,13 @@ describe('H03 켤 수 없는 알람 — 서버 지난 알림 규칙(지금 + 5�
     expect(tooSoon(alarm('DEPARTURE', 470), at755)).toBe(false);
   });
 
-  it('offByPast = 꺼져 있고 시각이 지금 + 5분보다 앞 (지나서 꺼진 것) — 켜진 알람 · 앞으로 울릴 꺼진 알람(사용자가 끔)은 아님', () => {
+  it('offByPast = 꺼진 기상 · 준비이고 시각이 지금 + 5분보다 앞 (지나서 꺼진 것) — 켜진 알람 · 앞으로 울릴 꺼진 알람(사용자가 끔) · 출발은 아님', () => {
     const at755 = kst(22, 475);
     expect(offByPast(alarm('WAKE', 470, false), at755)).toBe(true);
     expect(offByPast(alarm('WAKE', 470, true), at755)).toBe(false);
     expect(offByPast(alarm('WAKE', 510, false), at755)).toBe(false);
+    // 출발은 서버가 지나서 끄는 종류가 아님 — 출발 3분 전에 꺼 둔 출발은 사용자가 끈 것 그대로 (끈 값을 계속 보내야 서버가 다시 켜지 않음)
+    expect(offByPast(alarm('DEPARTURE', 478, false), at755)).toBe(false);
   });
 });
 
