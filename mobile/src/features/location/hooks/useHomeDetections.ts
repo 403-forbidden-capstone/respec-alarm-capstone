@@ -23,18 +23,33 @@ export function useHomeDetections({ reloadOn, onChanged }: Options = {}) {
   const [rows, setRows] = useState<LocationDetection[]>([]);
   const { busy, run } = useAction();
   const latest = useRef(0); // 겹친 읽기 중 가장 나중에 시작한 것만 반영
+  const lastKeys = useRef<string | null>(null); // 마지막으로 반영한 목록의 모양 — 다시 읽었더니 달라졌으면 홈의 다른 줄도 다시 읽게 (null = 아직 처음 읽기 전)
+  const ownChange = useRef(false); // 지우기 · 되돌리기가 이미 홈에 알린 변화 — 뒤따르는 다시 읽기는 또 알리지 않음
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  });
 
   const reload = useCallback(async () => {
     const mine = ++latest.current;
     try {
       const list = await listDetections(startOfDay(now()));
-      if (mine === latest.current) setRows(sortDetections(list));
+      if (mine === latest.current) {
+        const sorted = sortDetections(list);
+        setRows(sorted);
+        const keys = sorted.map(detectionKey).join('|');
+        const changed = lastKeys.current != null && lastKeys.current !== keys && !ownChange.current;
+        lastKeys.current = keys;
+        ownChange.current = false;
+        if (changed) void Promise.resolve(onChangedRef.current?.()).catch(() => undefined); // 위치로 출발 · 도착이 새로 잡힘 · 사라짐 → 아침 카드 · 점 줄도 같이
+      }
     } catch (e) {
       if (__DEV__) console.warn('[location] 홈 감지 줄을 읽지 못함', e);
     }
   }, []);
 
   const notifyChanged = useCallback(() => {
+    ownChange.current = true;
     void Promise.resolve(onChanged?.()).catch(() => undefined); // 홈의 다른 줄이 못 읽혀도 정정 결과는 그대로
   }, [onChanged]);
 

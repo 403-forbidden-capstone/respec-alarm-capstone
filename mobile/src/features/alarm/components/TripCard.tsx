@@ -11,13 +11,15 @@ import type { DayProgress } from '../progress';
 export function TripCard({ view, progress, onPress }: { view: TripCardView; progress: DayProgress | null; onPress: () => void }) {
   return (
     <Card>
-      <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${view.label} ${view.title}, 일정 열기`, progress?.spoken].filter(Boolean).join(' · ')} style={({ pressed }) => pressed && styles.pressed}>
+      <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${[view.label, view.title].filter(Boolean).join(' ')}, 일정 열기`, progress?.spoken].filter(Boolean).join(' · ')} style={({ pressed }) => pressed && styles.pressed}>
         <Text variant="label" tone="sub">
           {view.label}
         </Text>
-        <Text variant="big" style={styles.title}>
-          {keepWords(view.title)}
-        </Text>
+        {view.title ? (
+          <Text variant="big" style={styles.title}>
+            {keepWords(view.title)}
+          </Text>
+        ) : null}
         <Text variant="small" tone="sub" style={styles.summary}>
           {keepWords(view.summary)}
         </Text>

@@ -215,6 +215,7 @@ export async function getAppointment(id: string, options: { withoutAlarms?: bool
       lateCount: db.lateCount4w,
       latePoint: db.lateCount4w >= 2 ? 1 : 0,
       axes: { sound: axis('sound'), voice: axis('voice'), vibration: axis('vibration') },
+      heavySleeper: wakeSensitivityOf(db.wakeSensitivity) === 'HEAVY',
     },
     edits: {
       bufferMinutes: a.bufferMinutes,

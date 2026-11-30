@@ -101,6 +101,20 @@ describe('AlarmIntensityCard', () => {
     expect(render({ auto: 2, lateCount: 3 }).text()).toContain(`자동 ${LEVELS[2].name} · 중요도 중요 · 최근 4주 늦잠 지각 3번`);
   });
 
+  it('잠귀가 무거움이면 근거 줄에 잠귀 무거움이 붙음 (아니면 안 붙음)', () => {
+    expect(render({ auto: 2, heavySleeper: true }).text()).toContain(`자동 ${LEVELS[2].name} · 중요도 중요 · 잠귀 무거움`);
+    expect(render({ auto: 2, lateCount: 3, heavySleeper: true }).text()).toContain('최근 4주 늦잠 지각 3번 · 잠귀 무거움');
+    expect(render({ auto: 1 }).text()).not.toContain('잠귀');
+  });
+
+  it('폰이 울리는 저장된 값(ringing)이 있으면 요약에 그 값, 직접 고른 축은 그대로', () => {
+    const ringing = { sound: 2, voice: 2, vibration: 2 } as const;
+    const v = render({ auto: 1, voiceAuto: 1, ringing });
+    expect(v.text()).toContain(`${LEVELS[2].name} · ${LEVELS[2].sound} · ${LEVELS[2].voice} · ${LEVELS[2].vibration}`);
+    const picked = render({ auto: 1, ringing, levels: { sound: 0, voice: null, vibration: null } });
+    expect(picked.text()).toContain(`${LEVELS[0].name} · ${LEVELS[0].sound} · ${LEVELS[2].voice} · ${LEVELS[2].vibration}`);
+  });
+
   it('자동 값이 바뀌어도(지각 이력을 다 읽음) 직접 고른 축은 그대로', () => {
     const onChange = jest.fn<(next: AxisLevels) => void>();
     const levels: AxisLevels = { sound: 0, voice: null, vibration: 2 };

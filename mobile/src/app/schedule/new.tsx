@@ -417,6 +417,7 @@ export default function NewScheduleScreen() {
         importance={draft.importance}
         lateCount={intensity.lateCount}
         levels={levels}
+        heavySleeper={intensity.heavySleeper}
         onChange={setLevels}
         basis={intensityBasis ? undefined : intensityBasisError ? 'fallback' : 'loading'}
         onRetry={() => reloadIntensityBasis()}

@@ -29,9 +29,11 @@ export function MorningCard({ plan, current, progress, onPress }: Props) {
             {keepWords(view.untilDepart)}
           </Text>
         ) : null}
-        <Text variant="body" tone={view.status === 'LATE_RISK' ? 'warn' : undefined} style={styles.nowLine}>
-          {keepWords(view.nowLine)}
-        </Text>
+        {view.nowLine ? (
+          <Text variant="body" tone={view.status === 'LATE_RISK' ? 'warn' : undefined} style={styles.nowLine}>
+            {keepWords(view.nowLine)}
+          </Text>
+        ) : null}
         {progress ? (
           <View style={styles.rail}>
             <StepRail items={progress.rail} />
