@@ -36,7 +36,6 @@ const source = (overrides: Partial<MorningSource> = {}): MorningSource => ({
   at: at('10:00'),
   place: '세종대학교',
   travelMinutes: 50,
-  travelSource: '길찾기',
   alarms: chain(),
   departedAt: null,
   prepareStartedAt: null,
@@ -79,7 +78,7 @@ describe('오늘 첫 일정 고르기', () => {
 
   it('칸: 준비 · 출발 · 도착 목표는 켜진 알람의 시각, 꺼졌거나 없으면 null', () => {
     const p = toMorningPlan(source({ alarms: [alarm('WAKE', '8:00'), alarm('PREPARE', '8:30', false), alarm('DEPARTURE', '9:00')] }), null)!;
-    expect(p).toMatchObject({ appointmentId: 'a1', wakeAlarmId: 'a1:WAKE', wakeAt: at('8:00'), title: '팀 주간회의', place: '세종대학교', travelMinutes: 50, travelSource: '길찾기', wakeConfirmedAt: null, departedAt: null });
+    expect(p).toMatchObject({ appointmentId: 'a1', wakeAlarmId: 'a1:WAKE', wakeAt: at('8:00'), title: '팀 주간회의', place: '세종대학교', travelMinutes: 50, wakeConfirmedAt: null, departedAt: null });
     expect([p.prepareAt, p.departAt, p.arriveAt]).toEqual([null, at('9:00'), null]);
     expect(wakeAlarmOf(source({ alarms: [alarm('PREPARE', '8:30')] }))).toBeUndefined();
     expect(toMorningPlan(source({ alarms: [alarm('PREPARE', '8:30')] }), null)).toBeNull();
@@ -165,7 +164,7 @@ describe('카드에 그릴 글자', () => {
     });
   });
 
-  it('빠듯 · 지각 위험은 글자로 구분하고 출발이 지나면 안내 문구', () => {
+  it('빠듯은 여유 분, 지각 위험은 늦어요 · 경고색(status)으로 구분하고 출발이 지나면 안내 문구', () => {
     expect(morningCardView(example, at('8:40'))).toMatchObject({ status: 'TIGHT', nowLine: '지금 나가면 오전 9:57 도착 · 여유 3분' });
     expect(morningCardView(example, at('8:46'))).toMatchObject({ status: 'LATE_RISK', nowLine: '지금 나가면 오전 10:03 도착 · 3분 늦어요' });
     expect(morningCardView(example, at('9:40')).untilDepart).toBe('지금 출발할 시간이에요');
@@ -173,7 +172,7 @@ describe('카드에 그릴 글자', () => {
   });
 
   it('출발 알람이 없으면 출발까지 줄이 없음, 장소가 없으면 시각 · 제목만', () => {
-    const view = morningCardView(plan({ departAt: null, place: '', travelSource: '' }), at('8:30'));
+    const view = morningCardView(plan({ departAt: null, place: '' }), at('8:30'));
     expect(view).toMatchObject({ untilDepart: null, summary: '오전 10:00 팀 주간회의' });
   });
 });

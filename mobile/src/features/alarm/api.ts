@@ -7,6 +7,7 @@ import { hasEarlierWake, isEveningWake } from '@shared/calc/wake.ts';
 import { Platform } from 'react-native';
 
 import { isDevAlarmId } from '@/lib/alarmSync/devAlarm';
+import { isDoneByRecord } from '@/lib/alarmSync/reconcile';
 import { now } from '@/lib/clock';
 import { UserError } from '@/lib/errors';
 import { isMock } from '@/lib/mode';
@@ -66,7 +67,7 @@ import {
 } from './types';
 import { manualTimes, orderError } from './adjust';
 import { LEVEL_FIELD, type EditLogLine } from './edits';
-import { hasAlarms, listOnePerSeries, toOccurrences } from './map';
+import { hasAlarms, listOnePerSeries, pickNextAlarm, toOccurrences } from './map';
 import { filterPlaces } from './places';
 import * as real from './real';
 import { getNearestPreviewRing, getPreviewRing, isPreviewAlarmId, nextPreviewAlarm, parsePreviewAlarmId } from './ringPreview';
@@ -139,16 +140,16 @@ export async function listOccurrences(id: string): Promise<Occurrence[]> {
 // 실데이터 구현의 본보기: 가짜 구현은 그대로 두고 맨 앞에서 real.ts로 넘김 (docs/screen-data-map.md "실데이터 연결 규칙")
 export async function getNextAlarm(): Promise<NextAlarm | null> {
   if (!isMock()) return real.getNextAlarm();
-  const t = now().getTime();
-  let best: NextAlarm | null = null;
-  for (const appointment of db.appointments.map(toAppointment)) {
-    if (!appointment.enabled) continue;
-    for (const alarm of appointment.alarms) {
-      if (alarm.kind === 'ARRIVE' || !alarm.enabled || alarm.at.getTime() < t) continue;
-      if (!best || alarm.at < best.alarm.at) best = { appointment, alarm };
-    }
-  }
-  return best;
+  // 기록으로 끝난 알람은 건너뜀 — 실데이터와 같은 규칙. 가짜 기록(db.me 출발 · 도착, 기상 확정)은 오늘 약속에 걸림 (getMorningPlan과 같음)
+  const today = morningDay(now());
+  const trip = myTrip();
+  return pickNextAlarm(db.appointments.map(toAppointment), now().getTime(), (appointment, alarm) =>
+    isDoneByRecord(alarm.kind, {
+      departed: isSameDay(appointment.at, today) && trip.departAt != null,
+      arrived: isSameDay(appointment.at, today) && trip.arriveAt != null,
+      wakeConfirmed: db.wakeConfirmations[alarm.id] != null,
+    }),
+  );
 }
 
 // 하루 일정 (H01) — 알람 있는 일정 + 알람 없는 일정 (둘 다 일정이고, 알람 없는 쪽은 hasAlarm이 false)
@@ -181,7 +182,6 @@ export async function getMorningPlan(): Promise<MorningPlan | null> {
       at: a.at,
       place: a.place,
       travelMinutes: a.travelMinutes,
-      travelSource: a.travelSource,
       alarms: a.enabled ? a.alarms : a.alarms.map((x) => ({ ...x, enabled: false })), // 일정 전체를 끈 가짜 일정은 알람도 꺼진 것으로 (실데이터는 알람마다 꺼짐)
       prepareStartedAt: myTrip().prepareStartedAt,
       departedAt: myTrip().departAt,

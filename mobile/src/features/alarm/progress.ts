@@ -33,6 +33,14 @@ function step(key: DayStep['key'], name: string, status: DayStepStatus, when: Wh
   return { key, name, status, time, label };
 }
 
+// 읽어 주기 글은 그려진 점 줄(rail)과 같은 칸 · 같은 시각으로 — 칸마다 상태 말: 지난 칸 '완료', 지금 칸 '지금', 다음 칸 '예정'
+//   기상이 지금(확정 전)이면 '완료'와 다른 말로 '기상 확인 전'
+const STATE_SPOKEN: Record<DayStepStatus, string> = { done: '완료', now: '지금', next: '예정' };
+function railSpoken(item: RailItem): string {
+  if (item.label === '기상' && item.state === 'now') return `기상 확인 전 ${item.time}`;
+  return `${item.label} ${item.time} ${STATE_SPOKEN[item.state]}`;
+}
+
 export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgress | null {
   if (!plan || isEvening(current)) return null;
   const t = current.getTime();
@@ -82,5 +90,5 @@ export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgr
     { label: move.status === 'now' ? '이동 중' : '출발', time: formatTime(depart), state: move.status },
     { label: plan.arrivedAt ? '도착' : '일정', time: formatTime(plan.arrivedAt ?? plan.at), state: arrive.status },
   ];
-  return { steps, rail, spoken: `오늘 진행 — ${steps.map((s) => s.label).join(' · ')}` };
+  return { steps, rail, spoken: `오늘 진행 — ${rail.map(railSpoken).join(' · ')}` };
 }

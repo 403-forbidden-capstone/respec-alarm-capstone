@@ -21,7 +21,6 @@ const source: MorningSource = {
   at: at('10:00'),
   place: '세종대학교',
   travelMinutes: 50,
-  travelSource: '길찾기',
   alarms: [alarm('WAKE', '8:00'), alarm('PREPARE', '8:30'), alarm('DEPARTURE', '9:00'), alarm('ARRIVE', '9:50')],
   prepareStartedAt: null,
   departedAt: null,
@@ -69,7 +68,7 @@ describe('항목 3 — 단계는 기록으로만 (시각 짐작 없음)', () => 
   it('준비 시작 기록만 있어도 기상은 완료(시각 없이 기상 완료), 준비는 지금', () => {
     const p = plan({ prepareStartedAt: at('8:31') });
     expect(steps(p, '8:40')).toEqual(['WAKE:done:', 'PREPARE:now:8:31부터', 'MOVE:next:9:00', 'ARRIVE:next:9:50']);
-    expect(dayProgressOf(p, at('8:40'))?.spoken).toContain('기상 완료 · 준비 중 오전 8:31부터');
+    expect(dayProgressOf(p, at('8:40'))?.spoken).toContain('기상 오전 8:00 완료 · 준비 중 오전 8:30 지금');
   });
 
   it('출발 기록이 있으면 기상 · 준비 완료, 이동 중이 지금', () => {

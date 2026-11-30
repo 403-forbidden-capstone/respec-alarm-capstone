@@ -337,8 +337,7 @@ export type MorningPlan = {
   departAt: Date | null;
   arriveAt: Date | null; // 도착 목표
   travelMinutes: number | null; // 저장된 예상 이동 — 비어 있으면 null (0분으로 셈하지 않음: 도착 예정 · 지금 나가면 줄은 숨김)
-  travelSource: string; // 예상 이동의 출처 글자 (길찾기 · 대략적인 값 · 직접 입력 …)
-  wakeConfirmedAt: Date | null; // 이 기상 알람의 기상 확정 시각 — 없으면 아직 확정 전 (카드는 확정을 기다리지 않음)
+  wakeConfirmedAt: Date | null; // 그날(기상일) 기상 확정 시각 — 어느 기상 알람에서 확정했든 같음 — 없으면 아직 확정 전 (카드는 확정을 기다리지 않음)
   prepareStartedAt: Date | null; // 준비 시작 — 루틴 첫 단계 시작, 없으면 준비 알람을 끈 시각 (appointment_participants.prepare_started_at). '준비 중'은 이 기록이 있을 때만 — 그룹 화면과 같은 규칙
   departedAt: Date | null; // 출발 기록 (appointment_participants.departed_at) — 있으면 이미 나선 것
   arrivedAt: Date | null; // 도착 기록 (appointment_participants.arrived_at) — 홈 '이동 중' · '도착했어요' 줄

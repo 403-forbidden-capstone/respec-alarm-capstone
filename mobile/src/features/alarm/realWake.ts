@@ -641,19 +641,24 @@ export async function getEarlyWake(): Promise<EarlyWake | null> {
 
 const EARLY_RANG_LOOKBACK_MS = 6 * 60 * MINUTE_MS;
 
-// 그 알람이 울리는 날(한국 시간 하루)에 이미 기상 확인이 있는지 — 알람과 상관없이 사람 단위
-async function confirmedOnDay(userId: string, at: Date): Promise<boolean> {
+// 그 알람이 울리는 날(한국 시간 하루)의 기상 확인 시각 — 알람과 상관없이 사람 단위 (서버는 사람 · 기상일당 하나만 남김). 없으면 null
+//   홈 점 줄(realMorning)도 같은 규칙으로 읽음 — 다른 기상 알람에서 확정해도 그날 '기상'이 확정으로 보이게
+export async function wakeConfirmedAtOnDay(userId: string, at: Date): Promise<Date | null> {
   const from = startOfDay(at);
   const { data, error } = await supabase
     .from('alarm_events')
-    .select('event_type')
+    .select('event_at')
     .eq('user_id', userId)
     .eq('event_type', 'WAKE_CONFIRMED')
     .gte('event_at', from.toISOString())
     .lt('event_at', new Date(from.getTime() + 24 * 60 * MINUTE_MS).toISOString())
     .limit(1);
   if (error) throw error;
-  return !!data?.length;
+  return data?.[0] ? parseDbTime(data[0].event_at) : null;
+}
+
+async function confirmedOnDay(userId: string, at: Date): Promise<boolean> {
+  return (await wakeConfirmedAtOnDay(userId, at)) != null;
 }
 
 // [먼저 깼어요]를 누름 — 지금 시각으로 기상 확인(BUTTON, 그룹에는 바로 '일어났어요', D61 · 7-20) + 그날 기록. 그 알람 · 그날 이미 확인했으면 그대로

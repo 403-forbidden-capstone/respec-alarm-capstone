@@ -244,7 +244,6 @@ export function toMorningSource(row: DayRow): MorningSource {
     at: parseDbTime(appointment.appointment_at),
     place: appointment.dest_name,
     travelMinutes: row.est_travel_minutes, // 비면 null — 0분으로 셈하면 도착 · 여유가 틀리게 보임
-    travelSource: TRAVEL_SOURCE_LABEL[row.travel_source],
     alarms: row.alarms.flatMap((alarm) => {
       const time = toAlarmTime(alarm);
       return time ? [time] : [];
@@ -396,12 +395,13 @@ export function toAppointmentDetail(rows: AppointmentRows, lateCount4w: number, 
 }
 
 // 지금 이후 가장 먼저 울릴 알람 (H01) — 꺼진 일정 · 꺼진 종류 · 도착 목표는 뺌. 가짜 구현(api.ts getNextAlarm)과 같은 규칙
-export function pickNextAlarm(appointments: readonly Appointment[], nowMs: number): NextAlarm | null {
+//   isDone = 기록으로 이미 끝나 폰에서 뺀 알람 (출발 기록이면 그 약속의 준비 · 출발, 기상 확정이면 그 기상 — lib/alarmSync isDoneByRecord)이면 건너뜀
+export function pickNextAlarm(appointments: readonly Appointment[], nowMs: number, isDone?: (appointment: Appointment, alarm: AlarmTime) => boolean): NextAlarm | null {
   let best: NextAlarm | null = null;
   for (const appointment of appointments) {
     if (!appointment.enabled) continue;
     for (const alarm of appointment.alarms) {
-      if (alarm.kind === 'ARRIVE' || !alarm.enabled || alarm.at.getTime() < nowMs) continue;
+      if (alarm.kind === 'ARRIVE' || !alarm.enabled || alarm.at.getTime() < nowMs || isDone?.(appointment, alarm)) continue;
       if (!best || alarm.at < best.alarm.at) best = { appointment, alarm };
     }
   }

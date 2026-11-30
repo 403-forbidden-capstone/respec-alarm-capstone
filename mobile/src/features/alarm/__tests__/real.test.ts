@@ -362,8 +362,8 @@ describe('목록 · 하루 일정 · 알람 설정 읽기', () => {
 
   it('getNextAlarm: 가장 이른 켜진 알람이 일정 없는 알람이면 제목 "알람"으로', async () => {
     mockRoutes['alarms:select'] = (call) =>
-      call.columns === 'alarm_id, participant_id'
-        ? { data: { alarm_id: '00000000-0000-4000-8000-0000000000c1', participant_id: null } }
+      call.columns?.startsWith('alarm_id, participant_id')
+        ? { data: { alarm_id: '00000000-0000-4000-8000-0000000000c1', participant_id: null, alarm_type: 'WAKE', scheduled_at: kst('08:10'), appointment_participants: null } }
         : { data: { ...alarmRow('00000000-0000-4000-8000-0000000000c1', 'WAKE', '08:10'), recurrence_rule: null } };
     const next = await real.getNextAlarm();
     expect(next?.appointment.title).toBe('알람');
@@ -380,6 +380,37 @@ describe('목록 · 하루 일정 · 알람 설정 읽기', () => {
     expect(next?.appointment.title).toBe('팀 주간회의');
     expect(next?.alarm.kind).toBe('WAKE');
     mockRoutes['alarms:select'] = () => ({ data: null });
+    expect(await real.getNextAlarm()).toBeNull();
+  });
+
+  it('getNextAlarm: 폰에서 뺀 알람은 건너뜀 — 출발 기록이면 준비 · 출발, 기상 확정이면 그 기상 (dropRecorded와 같은 규칙)', async () => {
+    const [W, P, D] = ['b1', 'b2', 'b3'].map((x) => `00000000-0000-4000-8000-0000000000${x}`);
+    const candidate = (id: string, type: string, hhmm: string, record: Record<string, unknown> | null = null) => ({ alarm_id: id, participant_id: 'p-1', alarm_type: type, scheduled_at: kst(hhmm), appointment_participants: record });
+    mockRoutes['appointment_participants:select'] = () => ({ data: participantRow() });
+
+    // 기상 확정 → 기상은 건너뛰고 준비가 다음 알람
+    const queue = [candidate(W, 'WAKE', '08:00'), candidate(P, 'PREPARE', '08:30')];
+    mockRoutes['alarms:select'] = () => ({ data: queue.shift() });
+    mockRoutes['alarm_events:select'] = () => ({ data: [{ event_at: kst('08:03') }] });
+    const afterWake = await real.getNextAlarm();
+    expect(afterWake?.alarm.kind).toBe('PREPARE');
+    const reads = callsTo('alarms', 'select');
+    expect(filterArgs(reads[0], 'not', 'alarm_id')).toBeUndefined();
+    expect(filterArgs(reads[1], 'not', 'alarm_id')).toEqual(['in', `(${W})`]);
+
+    // 출발 기록 → 준비 · 출발은 건너뛰고 다음 약속의 알람 (여기선 일정 없는 알람)
+    mockCalls.length = 0;
+    const departed = { departed_at: kst('08:50'), arrived_at: null };
+    const queue2 = [candidate(P, 'PREPARE', '08:30', departed), candidate(D, 'DEPARTURE', '09:00', departed), { alarm_id: '00000000-0000-4000-8000-0000000000c1', participant_id: null, alarm_type: 'WAKE', scheduled_at: kst('09:30'), appointment_participants: null }];
+    mockRoutes['alarms:select'] = (call) => (call.columns?.startsWith('alarm_id, participant_id') ? { data: queue2.shift() } : { data: { ...alarmRow('00000000-0000-4000-8000-0000000000c1', 'WAKE', '09:30'), recurrence_rule: null } });
+    mockRoutes['alarm_events:select'] = () => ({ data: [] });
+    const afterDepart = await real.getNextAlarm();
+    expect(afterDepart?.appointment.title).toBe('알람');
+    expect(filterArgs(callsTo('alarms', 'select')[2], 'not', 'alarm_id')).toEqual(['in', `(${P},${D})`]);
+
+    // 약속의 모든 알람이 끝났고 더 없으면 null
+    const queue3 = [candidate(P, 'PREPARE', '08:30', departed)];
+    mockRoutes['alarms:select'] = () => ({ data: queue3.shift() ?? null });
     expect(await real.getNextAlarm()).toBeNull();
   });
 
@@ -633,7 +664,6 @@ describe('오늘 첫 일정 (getMorningPlan)', () => {
       place: '세종대학교',
       wakeAlarmId: WAKE_ID,
       travelMinutes: 50,
-      travelSource: '길찾기',
       departedAt: null,
     });
     expect([plan?.at, plan?.prepareAt, plan?.departAt, plan?.arriveAt, plan?.wakeConfirmedAt].map((d) => formatTime(d!))).toEqual(['오전 10:00', '오전 8:30', '오전 9:00', '오전 9:50', '오전 8:03']);
@@ -643,9 +673,12 @@ describe('오늘 첫 일정 (getMorningPlan)', () => {
     expect(filterArgs(read, 'gte', 'appointments.appointment_at')).toEqual([new Date(kst('00:00')).toISOString()]);
     expect(filterArgs(read, 'lt', 'appointments.appointment_at')).toEqual([new Date(kst('00:00', 23)).toISOString()]);
     const confirm = callsTo('alarm_events', 'select')[0];
-    expect(filterArgs(confirm, 'eq', 'alarm_id')).toEqual([WAKE_ID]);
+    // 기상 확정은 그날(기상일) 사람 단위 — 다른 기상 알람에서 확정해도 인정 (서버는 사람 · 기상일당 하나만 남김). 알람 id로 찾지 않음
+    expect(filterArgs(confirm, 'eq', 'alarm_id')).toBeUndefined();
     expect(filterArgs(confirm, 'eq', 'event_type')).toEqual(['WAKE_CONFIRMED']);
     expect(filterArgs(confirm, 'eq', 'user_id')).toEqual(['user-1']);
+    expect(filterArgs(confirm, 'gte', 'event_at')).toEqual([new Date(kst('00:00')).toISOString()]);
+    expect(filterArgs(confirm, 'lt', 'event_at')).toEqual([new Date(kst('00:00', 23)).toISOString()]);
   });
 
   it('기상 확정 기록이 없으면 wakeConfirmedAt null, 출발 기록이 있으면 departedAt', async () => {
@@ -654,7 +687,6 @@ describe('오늘 첫 일정 (getMorningPlan)', () => {
     const plan = await real.getMorningPlan();
     expect(plan?.wakeConfirmedAt).toBeNull();
     expect(formatTime(plan!.departedAt!)).toBe('오전 9:01');
-    expect(plan?.travelSource).toBe('직접 입력');
   });
 
   it('켜진 기상 알람이 붙은 약속이 없거나(꺼 둠 · 기상 없음) 그날 약속이 없으면 null — 확정 기록은 묻지 않음', async () => {
@@ -2099,7 +2131,7 @@ describe('먼저 깼어요 (H08)', () => {
     upcoming();
     mockRoutes['alarm_events:select'] = (call) =>
       call.filters.some(([m, col, v]) => m === 'eq' && col === 'event_type' && v === 'WAKE_CONFIRMED')
-        ? { data: [{ event_type: 'WAKE_CONFIRMED' }] }
+        ? { data: [{ event_type: 'WAKE_CONFIRMED', event_at: '2025-05-22T00:00:00.000Z' }] }
         : { data: [] };
     before(30);
     expect(await real.getEarlyWake()).toBeNull();

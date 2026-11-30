@@ -27,7 +27,6 @@ export type MorningSource = {
   at: Date;
   place: string;
   travelMinutes: number | null; // 예상 이동 — 비어 있으면 null
-  travelSource: string;
   alarms: readonly AlarmTime[]; // 이 약속의 알람 (꺼진 것 포함)
   prepareStartedAt: Date | null; // 준비 시작 기록 (appointment_participants.prepare_started_at)
   departedAt: Date | null;
@@ -60,7 +59,6 @@ export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | nul
     departAt: when('DEPARTURE'),
     arriveAt: when('ARRIVE'),
     travelMinutes: source.travelMinutes,
-    travelSource: source.travelSource,
     wakeConfirmedAt,
     prepareStartedAt: source.prepareStartedAt,
     departedAt: source.departedAt,
