@@ -255,7 +255,7 @@ export const MOCK_ROUTINE_SUGGESTION: RoutineSuggestion = {
     ],
   },
 };
-export const MOCK_WAKE_MINUTE = 7 * 60 + 20; // 목업 수업 기상 알람 7:20
+export const MOCK_WAKE_MINUTE = 7 * 60 + 35; // 목업 수업 기상 알람 7:35 (이동 35분)
 
 export const aiDb = {
   chat: null as MockChat | null, // AI 탭을 처음 열 때 시작

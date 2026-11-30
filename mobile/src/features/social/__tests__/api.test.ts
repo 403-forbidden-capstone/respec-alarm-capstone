@@ -6,13 +6,13 @@ import { getFriendGrant, getGroup, getGroupCode, getMemberWake, getSharedAlarms 
 
 // 가짜 api가 실데이터(RLS · get_group_wake)와 같은 범위만 돌려주는지
 describe('G03 그룹원 기상 상태', () => {
-  it('같은 그룹에서 기상을 준 사람이면 그룹 이름 · 단계 · 알람 시각 (오전 7:55 시나리오)', async () => {
+  it('같은 그룹에서 기상을 준 사람이면 그룹 이름 · 단계 · 알람 시각 (오전 9:05 시나리오)', async () => {
     const wake = await getMemberWake('cap', 'sy');
     expect(wake?.groupName).toBe('캡스톤팀');
-    expect(wake?.state.text).toBe('준비 중 · 오전 7:38 시작'); // 수연은 출발 · 도착 공유를 켠 사람 — 7:38 준비 시작 체크
+    expect(wake?.state.text).toBe('준비 중 · 오전 8:38 시작'); // 수연은 출발 · 도착 공유를 켠 사람 — 8:38 준비 시작 체크
     expect(wake?.prepareStartedAt).not.toBeNull();
     expect(wake?.alarmAt).not.toBeNull();
-    expect((await getMemberWake('cap', 'jh'))?.state.text).toBe('기상 완료 · 오전 7:30'); // 지형은 출발 · 도착 공유 꺼짐 — 기상 완료에서 멈춤
+    expect((await getMemberWake('cap', 'jh'))?.state.text).toBe('기상 완료 · 오전 8:30'); // 지형은 출발 · 도착 공유 꺼짐 — 기상 완료에서 멈춤
   });
 
   it('그 그룹 구성원이 아니면 null', async () => {

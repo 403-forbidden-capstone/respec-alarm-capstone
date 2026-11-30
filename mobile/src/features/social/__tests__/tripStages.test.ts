@@ -173,20 +173,20 @@ describe('출발 · 도착 공유 스위치 (F03)', () => {
 });
 
 describe('웹 미리보기 이동 중 · 도착 장면 (가짜 데이터)', () => {
-  it('도착 09:50 장면 — 내 출발 · 도착 공유를 켜면 나 도착 · 수연 출발 · 지형 준비 중 · 준성 이동 중(기상 알람을 직접 끈 사람)', () => {
+  it('도착 10:50 장면 — 내 출발 · 도착 공유를 켜면 나 도착 · 수연 출발 · 지형 준비 중 · 준성 이동 중(기상 알람을 직접 끈 사람)', () => {
     setScenarioTime('arrived');
     try {
-      const t = kst(22, 590);
+      const t = kst(22, 650);
       const stage = (id: string, trip: boolean) => wakeStateOf(mockWakeRow(id, t, trip) ?? undefined, true).stage;
       expect(['me', 'sy', 'jh', 'js'].map((id) => stage(id, true))).toEqual(['ARRIVED', 'DEPARTED', 'PREPARING', 'DEPARTED']);
       expect(stage('me', false)).toBe('WOKE'); // 내 스위치가 꺼져 있으면 기상에서 멈춤
-      expect(myTrip(t).arriveAt).toEqual(kst(22, 588));
+      expect(myTrip(t).arriveAt).toEqual(kst(22, 648));
     } finally {
       setScenarioTime('morning');
     }
   });
 
-  it('장면별 멤버 줄 글자 — 아침 7:55 · 이동 중 9:10 · 도착 9:50 (수연 · 준성은 늘 출발 · 도착 공유, 지형은 이동 중 · 도착 장면에서만)', () => {
+  it('장면별 멤버 줄 글자 — 아침 9:05 · 이동 중 10:25 · 도착 10:50 (수연 · 준성은 늘 출발 · 도착 공유, 지형은 이동 중 · 도착 장면에서만)', () => {
     const texts = (scene: 'morning' | 'moving' | 'arrived', t: Date) => {
       setScenarioTime(scene);
       try {
@@ -195,15 +195,15 @@ describe('웹 미리보기 이동 중 · 도착 장면 (가짜 데이터)', () =
         setScenarioTime('morning');
       }
     };
-    expect(texts('morning', kst(22, 475))).toEqual(['준비 중 · 오전 7:38 시작', '기상 완료 · 오전 7:30', '준비 알람 오전 8:40']);
-    expect(texts('moving', kst(22, 550))).toEqual(['준비 중 · 오전 7:38 시작', '준비 중 · 오전 8:00 시작', '준비 중 · 오전 8:42 시작']);
-    expect(texts('arrived', kst(22, 590))).toEqual(['이동 중 · 오전 9:20 출발', '준비 중 · 오전 8:00 시작', '이동 중 · 오전 9:15 출발']);
+    expect(texts('morning', kst(22, 545))).toEqual(['준비 중 · 오전 8:38 시작', '기상 완료 · 오전 8:30', '준비 알람 오전 9:40']);
+    expect(texts('moving', kst(22, 625))).toEqual(['준비 중 · 오전 8:38 시작', '준비 중 · 오전 9:00 시작', '준비 중 · 오전 9:42 시작']);
+    expect(texts('arrived', kst(22, 650))).toEqual(['이동 중 · 오전 10:40 출발', '준비 중 · 오전 9:00 시작', '이동 중 · 오전 10:30 출발']);
   });
 
-  it('이동 중 09:10 장면 — 나는 출발했고 아직 도착 전', () => {
+  it('이동 중 10:25 장면 — 나는 출발했고 아직 도착 전', () => {
     setScenarioTime('moving');
     try {
-      expect(myTrip(kst(22, 550))).toEqual({ wakeAt: kst(22, 431), departAt: kst(22, 535), arriveAt: null });
+      expect(myTrip(kst(22, 625))).toEqual({ wakeAt: kst(22, 551), departAt: kst(22, 615), arriveAt: null });
     } finally {
       setScenarioTime('morning');
     }
@@ -211,7 +211,7 @@ describe('웹 미리보기 이동 중 · 도착 장면 (가짜 데이터)', () =
 
   it('평소 아침 장면은 그대로 — 기상 완료에서 멈춤', () => {
     expect(db.me.departAt).toBeNull();
-    expect(memberState('sy', kst(22, 475)).stage).toBe('WOKE'); // memberState는 공유를 안 켠 줄 — 준비 시작 체크가 안 보임
+    expect(memberState('sy', kst(22, 545)).stage).toBe('WOKE'); // memberState는 공유를 안 켠 줄 — 준비 시작 체크가 안 보임
   });
 });
 

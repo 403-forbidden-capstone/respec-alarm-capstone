@@ -41,7 +41,7 @@ function load(): Loaded {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const g = globalThis as unknown as { __DEV__: boolean };
 const DEV = g.__DEV__;
-const SCENARIO_MORNING = '2025-05-21T22:55:00.000Z';
+const SCENARIO_MORNING = '2025-05-22T00:05:00.000Z';
 
 describe('데이터 모드', () => {
   beforeEach(() => {

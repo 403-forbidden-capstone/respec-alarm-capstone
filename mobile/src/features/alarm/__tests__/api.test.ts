@@ -45,8 +45,8 @@ import { changedAlarms, needsMoveConfirm } from '../schedule';
 import type { AlarmSettingsDraft, AppointmentDraft } from '../types';
 
 const SEEDS = db.appointments.map((a) => ({ ...a })); // 시드 일정 — 테스트가 고치거나 새로 만든 일정은 매번 되돌림
-const WAKE = 'a1:WAKE'; // 팀 주간회의 기상 오전 8:00
-const morning = kst(22, 475); // 오전 7:55
+const WAKE = 'a1:WAKE'; // 팀 주간회의 기상 오전 9:10
+const morning = kst(22, 545); // 오전 9:05
 const me = () => memberState('me', morning).text;
 
 // 저장된 값 그대로의 H03 초안 — 여기서 고칠 곳만 바꿔 저장
@@ -285,45 +285,45 @@ describe('H05 알람 종류 고르기 · 알람 없는 일정 (D46)', () => {
 });
 
 describe('H01 다음 알람 · 미루기 · 기상 확인 다시 들어가기', () => {
-  it('다음 알람은 앞으로 울릴 첫 알람 (아침 7:55면 8:00 기상)', async () => {
+  it('다음 알람은 앞으로 울릴 첫 알람 (아침 9:05면 9:10 기상)', async () => {
     const next = await getNextAlarm();
-    expect([next!.appointment.id, formatTime(next!.alarm.at)]).toEqual(['a1', '오전 8:00']);
+    expect([next!.appointment.id, formatTime(next!.alarm.at)]).toEqual(['a1', '오전 9:10']);
   });
 
   it('미루면 다시 울릴 시각과 함께 보이고, 취소하면 사라짐', async () => {
     expect(await getSnooze()).toBeNull();
-    await startRing(WAKE, kst(22, 480));
-    await snoozeRing(WAKE, 5, kst(22, 480));
+    await startRing(WAKE, kst(22, 550));
+    await snoozeRing(WAKE, 5, kst(22, 550));
     const snooze = await getSnooze();
-    expect([snooze!.alarmId, snooze!.kind, snooze!.appointmentTitle, formatTime(snooze!.at)]).toEqual([WAKE, 'WAKE', '팀 주간회의', '오전 8:05']);
+    expect([snooze!.alarmId, snooze!.kind, snooze!.appointmentTitle, formatTime(snooze!.at)]).toEqual([WAKE, 'WAKE', '팀 주간회의', '오전 9:15']);
     await cancelSnooze(WAKE);
     expect(await getSnooze()).toBeNull();
   });
 
   it('다시 울리기 시작하거나 해제하면 미룸 표시가 끝남', async () => {
-    await snoozeRing(WAKE, 5, kst(22, 480));
-    await startRing(WAKE, kst(22, 485));
+    await snoozeRing(WAKE, 5, kst(22, 550));
+    await startRing(WAKE, kst(22, 555));
     expect(await getSnooze()).toBeNull();
-    await snoozeRing('a1:PREPARE', 10, kst(22, 510));
+    await snoozeRing('a1:PREPARE', 10, kst(22, 570));
     expect((await getSnooze())!.alarmId).toBe('a1:PREPARE');
-    await dismissRing('a1:PREPARE', kst(22, 520));
+    await dismissRing('a1:PREPARE', kst(22, 580));
     expect(await getSnooze()).toBeNull();
   });
 
   it('이미 시각이 지난 미룸은 안 보임', async () => {
-    await snoozeRing(WAKE, 5, kst(22, 460)); // 7:40에 미룸 → 7:45 (지금 7:55)
+    await snoozeRing(WAKE, 5, kst(22, 530)); // 8:50에 미룸 → 8:55 (지금 9:05)
     expect(await getSnooze()).toBeNull();
   });
 
   it('기상 알람을 끈 뒤 판정 중에만 기상 확인이 진행 중으로 보임', async () => {
     expect(await getWakeInProgress()).toBeNull();
-    await startRing(WAKE, kst(22, 480));
+    await startRing(WAKE, kst(22, 550));
     expect(await getWakeInProgress()).toBeNull();
-    await dismissRing(WAKE, kst(22, 480));
+    await dismissRing(WAKE, kst(22, 550));
     expect((await getWakeInProgress())!.alarmId).toBe(WAKE);
-    await promptWake(WAKE, kst(22, 490));
+    await promptWake(WAKE, kst(22, 560));
     expect((await getWakeInProgress())!.phase).toBe('prompt');
-    await confirmWake(WAKE, 'self', kst(22, 491));
+    await confirmWake(WAKE, 'self', kst(22, 561));
     expect(await getWakeInProgress()).toBeNull();
   });
 });
@@ -380,12 +380,12 @@ describe('H03 저장 — 여유 · 종류별 켜기 · 강도를 한 번에', ()
 
 describe('H03 여유 시간 1분 단위 (D12)', () => {
   it('여유를 1분 바꾸면 알람도 1분 움직여(5분 단위로 뭉치지 않음), 5분 미만이면 확인 없이 저장하고 5분부터 확인을 물음', async () => {
-    const a = (await getAppointment('a1'))!; // 여유 10분 · 기상 오전 8:00
+    const a = (await getAppointment('a1'))!; // 여유 10분 · 기상 오전 9:10
     const draft = await settingsOf('a1');
     const moved = async (bufferMinutes: number) => changedAlarms(a.alarms, (await previewAlarms('a1', { ...draft, bufferMinutes })).alarms);
 
     const one = await moved(11);
-    expect(one.map((c) => [c.kind, formatTime(c.to)])).toEqual([['WAKE', '오전 7:59'], ['PREPARE', '오전 8:29'], ['DEPARTURE', '오전 8:59']]);
+    expect(one.map((c) => [c.kind, formatTime(c.to)])).toEqual([['WAKE', '오전 9:09'], ['PREPARE', '오전 9:29'], ['DEPARTURE', '오전 10:14']]);
     expect(needsMoveConfirm(one)).toBe(false);
     expect(needsMoveConfirm(await moved(14))).toBe(false); // 4분
     expect(needsMoveConfirm(await moved(15))).toBe(true); // 5분
@@ -394,10 +394,10 @@ describe('H03 여유 시간 1분 단위 (D12)', () => {
     expect(await moved(10)).toEqual([]);
   });
 
-  it('저장도 1분 단위 그대로 — 여유 13분이면 기상 오전 7:57', async () => {
+  it('저장도 1분 단위 그대로 — 여유 13분이면 기상 오전 9:07', async () => {
     await saveAlarmSettings('a1', { ...(await settingsOf('a1')), bufferMinutes: 13 });
     const a = (await getAppointment('a1'))!;
-    expect([a.bufferMinutes, formatTime(a.alarms[0].at)]).toEqual([13, '오전 7:57']);
+    expect([a.bufferMinutes, formatTime(a.alarms[0].at)]).toEqual([13, '오전 9:07']);
   });
 });
 
@@ -410,12 +410,12 @@ describe('H03 직접 고침 — 출발 위치 · 이동 수단 · 이동 · 준�
   it('이동 수단을 바꾸면 이동시간을 다시 계산해 알람이 움직임 (미리 보기도 같음)', async () => {
     const draft = await settingsOf('a1');
     const preview = await previewAlarms('a1', { ...draft, transport: 'CAR' });
-    expect([preview.travelMinutes, preview.autoTravelMinutes, preview.travelSource]).toEqual([35, 35, '길찾기']);
-    expect(preview.alarms.map((x) => formatTime(x.at))).toEqual(['오전 8:15', '오전 8:45', '오전 9:15', '오전 9:50']); // 출발 = 10:00 − 10 − 35
-    expect(await brief()).toEqual([50, '길찾기 + 내 실측 3회', 60, 'WAKE 오전 8:00', 'PREPARE 오전 8:30', 'DEPARTURE 오전 9:00', 'ARRIVE 오전 9:50']); // 저장 전에는 그대로
+    expect([preview.travelMinutes, preview.autoTravelMinutes, preview.travelSource]).toEqual([25, 25, '길찾기']);
+    expect(preview.alarms.map((x) => formatTime(x.at))).toEqual(['오전 9:20', '오전 9:40', '오전 10:25', '오전 10:50']); // 출발 = 11:00 − 10 − 25
+    expect(await brief()).toEqual([35, '길찾기 + 내 실측 3회', 65, 'WAKE 오전 9:10', 'PREPARE 오전 9:30', 'DEPARTURE 오전 10:15', 'ARRIVE 오전 10:50']); // 저장 전에는 그대로
 
     await saveAlarmSettings('a1', { ...draft, transport: 'CAR' });
-    expect(await brief()).toEqual([35, '길찾기', 60, 'WAKE 오전 8:15', 'PREPARE 오전 8:45', 'DEPARTURE 오전 9:15', 'ARRIVE 오전 9:50']);
+    expect(await brief()).toEqual([25, '길찾기', 65, 'WAKE 오전 9:20', 'PREPARE 오전 9:40', 'DEPARTURE 오전 10:25', 'ARRIVE 오전 10:50']);
     expect((await getAppointment('a1'))!.transport).toBe('CAR');
   });
 
@@ -423,7 +423,7 @@ describe('H03 직접 고침 — 출발 위치 · 이동 수단 · 이동 · 준�
     const draft = await settingsOf('a1');
     await saveAlarmSettings('a1', { ...draft, origin: '학교 도서관' });
     const a = (await getAppointment('a1'))!;
-    expect([a.origin, a.travelMinutes]).toEqual(['학교 도서관', 25]);
+    expect([a.origin, a.travelMinutes]).toEqual(['학교 도서관', 20]);
   });
 
   it('출발 위치가 약속 장소와 같은 곳이면 이동시간이 가장 작은 값 5분 (가짜 길찾기 규칙)', async () => {
@@ -437,21 +437,21 @@ describe('H03 직접 고침 — 출발 위치 · 이동 수단 · 이동 · 준�
   it('이동시간을 직접 입력하면 출처가 직접 입력이 되고, 다시 장소 · 수단을 바꿔도 직접 입력이 먼저', async () => {
     const draft = await settingsOf('a1');
     await saveAlarmSettings('a1', { ...draft, travelMinutes: 40 });
-    expect(await brief()).toEqual([40, '직접 입력', 60, 'WAKE 오전 8:10', 'PREPARE 오전 8:40', 'DEPARTURE 오전 9:10', 'ARRIVE 오전 9:50']);
+    expect(await brief()).toEqual([40, '직접 입력', 65, 'WAKE 오전 9:05', 'PREPARE 오전 9:25', 'DEPARTURE 오전 10:10', 'ARRIVE 오전 10:50']);
     const a = (await getAppointment('a1'))!;
-    expect([a.edits.travelMinutes, a.auto.travelMinutes]).toEqual([40, 50]);
+    expect([a.edits.travelMinutes, a.auto.travelMinutes]).toEqual([40, 35]);
 
-    await saveAlarmSettings('a1', { ...(await settingsOf('a1')), transport: 'CAR' }); // 자동값은 35로 바뀌어도 직접 입력 40이 그대로
+    await saveAlarmSettings('a1', { ...(await settingsOf('a1')), transport: 'CAR' }); // 자동값은 25로 바뀌어도 직접 입력 40이 그대로
     const car = (await getAppointment('a1'))!;
-    expect([car.travelMinutes, car.travelSource, car.auto.travelMinutes]).toEqual([40, '직접 입력', 35]);
+    expect([car.travelMinutes, car.travelSource, car.auto.travelMinutes]).toEqual([40, '직접 입력', 25]);
 
     await saveAlarmSettings('a1', { ...(await settingsOf('a1')), travelMinutes: null }); // 자동으로 되돌림
     const back = (await getAppointment('a1'))!;
-    expect([back.travelMinutes, back.travelSource, back.edits.travelMinutes]).toEqual([35, '길찾기', null]);
+    expect([back.travelMinutes, back.travelSource, back.edits.travelMinutes]).toEqual([25, '길찾기', null]);
   });
 
   it('자동 계산값과 같은 값을 입력하면 직접 입력이 아니라 자동', async () => {
-    await saveAlarmSettings('a1', { ...(await settingsOf('a1')), travelMinutes: 50, prepareMinutes: 60 });
+    await saveAlarmSettings('a1', { ...(await settingsOf('a1')), travelMinutes: 35, prepareMinutes: 65 });
     const a = (await getAppointment('a1'))!;
     expect([a.edits.travelMinutes, a.edits.prepareMinutes, a.travelSource]).toEqual([null, null, '길찾기 + 내 실측 3회']);
     expect(await listEditLogs()).toEqual([]);
@@ -459,44 +459,44 @@ describe('H03 직접 고침 — 출발 위치 · 이동 수단 · 이동 · 준�
 
   it('준비 시간을 직접 고르면 기상이 그만큼 움직이고 준비 알람은 기상 뒤 준비 전 활동만큼', async () => {
     await saveAlarmSettings('a1', { ...(await settingsOf('a1')), prepareMinutes: 90 });
-    expect(await brief()).toEqual([50, '길찾기 + 내 실측 3회', 90, 'WAKE 오전 7:30', 'PREPARE 오전 8:00', 'DEPARTURE 오전 9:00', 'ARRIVE 오전 9:50']);
+    expect(await brief()).toEqual([35, '길찾기 + 내 실측 3회', 90, 'WAKE 오전 8:45', 'PREPARE 오전 9:05', 'DEPARTURE 오전 10:15', 'ARRIVE 오전 10:50']);
     const a = (await getAppointment('a1'))!;
-    expect([a.edits.prepareMinutes, a.auto.predictedPrepMinutes]).toEqual([90, 60]);
+    expect([a.edits.prepareMinutes, a.auto.predictedPrepMinutes]).toEqual([90, 65]);
   });
 
   it('알람 시각을 직접 고르면 직접 고름 표시와 함께 자동 계산보다 먼저 — 기상을 옮기면 준비도 같이', async () => {
-    const wake = kst(22, 450); // 7:30
+    const wake = kst(22, 540); // 9:00
     const preview = await previewAlarms('a1', { ...(await settingsOf('a1')), times: { WAKE: wake } });
     expect(preview.alarms.map((x) => `${x.kind} ${formatTime(x.at)}${x.auto ? '*' : ''}`)).toEqual([
-      'WAKE 오전 7:30*',
-      'PREPARE 오전 8:00', // 직접 고른 기상 뒤 준비 전 활동 30분
-      'DEPARTURE 오전 9:00',
-      'ARRIVE 오전 9:50',
+      'WAKE 오전 9:00*',
+      'PREPARE 오전 9:20', // 직접 고른 기상 뒤 준비 전 활동 20분
+      'DEPARTURE 오전 10:15',
+      'ARRIVE 오전 10:50',
     ]);
 
     await saveAlarmSettings('a1', { ...(await settingsOf('a1')), times: { WAKE: wake } });
-    expect(await brief()).toEqual([50, '길찾기 + 내 실측 3회', 60, 'WAKE 오전 7:30*', 'PREPARE 오전 8:00', 'DEPARTURE 오전 9:00', 'ARRIVE 오전 9:50']);
+    expect(await brief()).toEqual([35, '길찾기 + 내 실측 3회', 65, 'WAKE 오전 9:00*', 'PREPARE 오전 9:20', 'DEPARTURE 오전 10:15', 'ARRIVE 오전 10:50']);
     const a = (await getAppointment('a1'))!;
     expect(a.edits.times).toEqual({ WAKE: wake });
-    expect(a.alarms[0].auto).toEqual(kst(22, 480));
-    expect(formatTime((await getNextAlarm())!.alarm.at)).toBe('오전 8:00'); // 지금 7:55 — 직접 고른 기상 7:30은 이미 지나 따라온 준비 8:00이 다음 알람
+    expect(a.alarms[0].auto).toEqual(kst(22, 550));
+    expect(formatTime((await getNextAlarm())!.alarm.at)).toBe('오전 9:20'); // 지금 9:05 — 직접 고른 기상 9:00은 이미 지나 따라온 준비 9:20이 다음 알람
 
     // 여유를 바꿔도 직접 고른 기상은 그대로, 자동 계산하는 준비는 기상을 따라가고 출발만 움직임
     await saveAlarmSettings('a1', { ...(await settingsOf('a1')), bufferMinutes: 5 });
-    expect(await brief()).toEqual([50, '길찾기 + 내 실측 3회', 60, 'WAKE 오전 7:30*', 'PREPARE 오전 8:00', 'DEPARTURE 오전 9:05', 'ARRIVE 오전 9:55']);
+    expect(await brief()).toEqual([35, '길찾기 + 내 실측 3회', 65, 'WAKE 오전 9:00*', 'PREPARE 오전 9:20', 'DEPARTURE 오전 10:20', 'ARRIVE 오전 10:55']);
   });
 
   it('직접 고른 시각을 자동으로 되돌림', async () => {
-    await saveAlarmSettings('a1', { ...(await settingsOf('a1')), times: { WAKE: kst(22, 450), DEPARTURE: kst(22, 535) } });
+    await saveAlarmSettings('a1', { ...(await settingsOf('a1')), times: { WAKE: kst(22, 540), DEPARTURE: kst(22, 610) } });
     expect((await getAppointment('a1'))!.alarms.filter((x) => x.auto).map((x) => x.kind)).toEqual(['WAKE', 'DEPARTURE']);
     await saveAlarmSettings('a1', { ...(await settingsOf('a1')), times: {} });
-    expect(await brief()).toEqual([50, '길찾기 + 내 실측 3회', 60, 'WAKE 오전 8:00', 'PREPARE 오전 8:30', 'DEPARTURE 오전 9:00', 'ARRIVE 오전 9:50']);
+    expect(await brief()).toEqual([35, '길찾기 + 내 실측 3회', 65, 'WAKE 오전 9:10', 'PREPARE 오전 9:30', 'DEPARTURE 오전 10:15', 'ARRIVE 오전 10:50']);
   });
 
   it('순서가 뒤집히면 저장하지 않고 이유를 알림 — 아무것도 바뀌지 않고 기록도 없음', async () => {
     const draft = await settingsOf('a1');
-    await expect(saveAlarmSettings('a1', { ...draft, bufferMinutes: 5, times: { PREPARE: kst(22, 470) } })).rejects.toThrow('준비 시각이 기상보다 빠를 수 없어요');
-    await expect(saveAlarmSettings('a1', { ...draft, times: { DEPARTURE: kst(22, 600) } })).rejects.toThrow('출발 시각이 도착 목표(오전 9:50)보다 늦을 수 없어요');
+    await expect(saveAlarmSettings('a1', { ...draft, bufferMinutes: 5, times: { PREPARE: kst(22, 540) } })).rejects.toThrow('준비 시각이 기상보다 빠를 수 없어요');
+    await expect(saveAlarmSettings('a1', { ...draft, times: { DEPARTURE: kst(22, 660) } })).rejects.toThrow('출발 시각이 도착 목표(오전 10:50)보다 늦을 수 없어요');
     expect((await getAppointment('a1'))!.bufferMinutes).toBe(10);
     expect(await listEditLogs()).toEqual([]);
   });
@@ -508,24 +508,24 @@ describe('고친 값 기록 (user_edit_logs, 가짜)', () => {
   it('H03에서 고친 값마다 한 줄 — 자동값(또는 고치기 전 값) → 고친 값, 화면 · 일정 · 알람 종류 · 시각', async () => {
     await edit({ bufferMinutes: 5, origin: '학교 도서관', transport: 'CAR', travelMinutes: 40, prepareMinutes: 90 });
     const logs = await listEditLogs();
-    const at = kst(22, 475); // 시나리오의 지금
+    const at = kst(22, 545); // 시나리오의 지금
     expect(logs).toEqual([
       { at, screen: 'H03', field: 'buffer_minutes', appointmentId: 'a1', autoValue: 10, editedValue: 5 },
       { at, screen: 'H03', field: 'origin', appointmentId: 'a1', autoValue: '집', editedValue: '학교 도서관' },
       { at, screen: 'H03', field: 'transport', appointmentId: 'a1', autoValue: 'TRANSIT', editedValue: 'CAR' },
-      { at, screen: 'H03', field: 'travel_minutes', appointmentId: 'a1', autoValue: 20, editedValue: 40 }, // 자동값 = 학교 도서관 · 자차 기준 새로 계산한 값
-      { at, screen: 'H03', field: 'prepare_minutes', appointmentId: 'a1', autoValue: 60, editedValue: 90 },
+      { at, screen: 'H03', field: 'travel_minutes', appointmentId: 'a1', autoValue: 10, editedValue: 40 }, // 자동값 = 학교 도서관 · 자차 기준 새로 계산한 값
+      { at, screen: 'H03', field: 'prepare_minutes', appointmentId: 'a1', autoValue: 65, editedValue: 90 },
     ]);
   });
 
   it('알람 시각을 고치면 그 알람 id · 종류와 함께 자동 계산 시각 → 고른 시각, 되돌리면 고른 값이 null', async () => {
-    await edit({ times: { WAKE: kst(22, 450) } });
+    await edit({ times: { WAKE: kst(22, 540) } });
     await edit({ times: {} });
     const logs = await listEditLogs();
     const [picked, reverted] = logs;
     expect(picked).toMatchObject({ screen: 'H03', field: 'scheduled_at', appointmentId: 'a1', alarmId: WAKE, alarmType: 'WAKE' });
-    expect([picked.autoValue, picked.editedValue]).toEqual([kst(22, 480), kst(22, 450)]);
-    expect([reverted.autoValue, reverted.editedValue]).toEqual([kst(22, 480), null]);
+    expect([picked.autoValue, picked.editedValue]).toEqual([kst(22, 550), kst(22, 540)]);
+    expect([reverted.autoValue, reverted.editedValue]).toEqual([kst(22, 550), null]);
     expect(logs).toHaveLength(2); // 따라온 준비 알람은 사용자가 고른 값이 아니라 기록하지 않음
   });
 
@@ -550,17 +550,17 @@ describe('고친 값 기록 (user_edit_logs, 가짜)', () => {
 
   // 직접 고른 값이 자동값과 같아지면 자동으로 둠 — 이동 수단을 바꿔 자동값이 따라와서 같아진 것은 사용자가 되돌린 것이 아니라 기록하지 않음
   it('이동 수단을 바꿔 새 자동 기상이 직접 고른 기상과 같아져도 되돌린 기록은 없음', async () => {
-    await edit({ times: { WAKE: kst(22, 495) } }); // 기상 8:15를 직접 고름 (자동은 8:00)
+    await edit({ times: { WAKE: kst(22, 560) } }); // 기상 9:20을 직접 고름 (자동은 9:10)
     db.editLogs.length = 0;
-    await edit({ transport: 'CAR' }); // 자동 이동이 35분이 되어 자동 기상도 8:15
+    await edit({ transport: 'CAR' }); // 자동 이동이 25분이 되어 자동 기상도 9:20
     expect((await getAppointment('a1'))!.edits.times).toEqual({});
     expect((await listEditLogs()).map((l) => l.field)).toEqual(['transport']);
   });
 
   it('이동 수단을 바꿔 새 자동 이동이 직접 입력한 이동과 같아져도 되돌린 기록은 없음', async () => {
-    await edit({ travelMinutes: 35 }); // 이동 35분을 직접 고름 (자동은 50분)
+    await edit({ travelMinutes: 25 }); // 이동 25분을 직접 고름 (자동은 35분)
     db.editLogs.length = 0;
-    await edit({ transport: 'CAR' }); // 자동 이동이 35분
+    await edit({ transport: 'CAR' }); // 자동 이동이 25분
     const a = (await getAppointment('a1'))!;
     expect([a.edits.travelMinutes, a.travelSource]).toEqual([null, '길찾기']);
     expect((await listEditLogs()).map((l) => l.field)).toEqual(['transport']);
@@ -571,7 +571,7 @@ describe('고친 값 기록 (user_edit_logs, 가짜)', () => {
     const logs = await listEditLogs();
     logs[0].autoValue = 'x';
     logs.length = 0;
-    expect(await listEditLogs()).toEqual([{ at: kst(22, 475), screen: 'S01', field: 'scheduled_at', appointmentId: 'a3', alarmType: 'WAKE', autoValue: 'a', editedValue: 'b' }]);
+    expect(await listEditLogs()).toEqual([{ at: kst(22, 545), screen: 'S01', field: 'scheduled_at', appointmentId: 'a3', alarmType: 'WAKE', autoValue: 'a', editedValue: 'b' }]);
   });
 });
 
@@ -591,7 +591,7 @@ describe('H05 확인 시트에서 알람 시각 고치기 (D43)', () => {
     expect((await getAppointment(saved.id))!.edits.times).toEqual({ WAKE: wake });
 
     expect(await listEditLogs()).toEqual([
-      { at: kst(22, 475), screen: 'H05', field: 'scheduled_at', appointmentId: saved.id, alarmId: `${saved.id}:WAKE`, alarmType: 'WAKE', autoValue: auto, editedValue: wake },
+      { at: kst(22, 545), screen: 'H05', field: 'scheduled_at', appointmentId: saved.id, alarmId: `${saved.id}:WAKE`, alarmType: 'WAKE', autoValue: auto, editedValue: wake },
     ]);
   });
 
@@ -619,17 +619,17 @@ describe('H05 확인 시트에서 알람 시각 고치기 (D43)', () => {
 describe('H08 먼저 깼어요 (가짜 모드)', () => {
   it('곧 울릴 기상 알람이 있으면 그 시각, 누르면 지금 시각으로 일어남 — 그 뒤엔 다시 안 물음', async () => {
     const early = await getEarlyWake();
-    expect([early?.alarmId, early && formatTime(early.at)]).toEqual([WAKE, '오전 8:00']);
+    expect([early?.alarmId, early && formatTime(early.at)]).toEqual([WAKE, '오전 9:10']);
     await confirmEarlyWake(WAKE);
-    expect(me()).toBe('기상 완료 · 오전 7:55');
-    expect(labels()).toEqual(['오전 7:55 기상 확인']);
+    expect(me()).toBe('기상 완료 · 오전 9:05');
+    expect(labels()).toEqual(['오전 9:05 기상 확인']);
     expect(await getEarlyWake()).toBeNull();
     await confirmEarlyWake(WAKE); // 두 번 눌러도 한 번만
     expect(labels()).toHaveLength(1);
   });
 
   it('알람이 울리는 중이면 묻지 않음', async () => {
-    await startRing(WAKE, kst(22, 480));
+    await startRing(WAKE, kst(22, 550));
     expect(await getEarlyWake()).toBeNull();
   });
 });
@@ -637,69 +637,69 @@ describe('H08 먼저 깼어요 (가짜 모드)', () => {
 describe('H07 · H08 기상 알람 → 해제 → 확인 알림 → 직접 응답', () => {
   it('울림 · 해제 · 확인 중이 내 상태에 보이고, 확인 알림에 직접 응답하면 응답 시각에 확정', async () => {
     const first = await getRing(WAKE);
-    expect(formatTime(first!.at)).toBe('오전 8:00');
+    expect(formatTime(first!.at)).toBe('오전 9:10');
     await startRing(WAKE, first!.at);
     expect(me()).toBe('알람 울리는 중');
 
     await dismissRing(WAKE, first!.at);
     expect(me()).toBe('알람 울림 · 기상 확인 전');
     let check = await getWakeCheck(WAKE);
-    expect([check!.phase, formatTime(check!.dismissedAt)]).toEqual(['observing', '오전 8:00']);
+    expect([check!.phase, formatTime(check!.dismissedAt)]).toEqual(['observing', '오전 9:10']);
 
-    await promptWake(WAKE, kst(22, 490));
+    await promptWake(WAKE, kst(22, 560));
     expect(me()).toBe('알람 울림 · 기상 확인 전');
     check = await getWakeCheck();
-    expect([check!.phase, formatTime(check!.dismissedAt)]).toEqual(['prompt', '오전 8:00']);
+    expect([check!.phase, formatTime(check!.dismissedAt)]).toEqual(['prompt', '오전 9:10']);
 
-    await confirmWake(WAKE, 'self', kst(22, 492));
-    expect(me()).toBe('기상 완료 · 오전 8:12');
+    await confirmWake(WAKE, 'self', kst(22, 562));
+    expect(me()).toBe('기상 완료 · 오전 9:22');
     expect(db.wake.phase).toBe('confirmed');
-    expect(labels()).toEqual(['오전 8:00 기상 알람 해제', '오전 8:10 확인 알림 발송', '오전 8:12 기상 확인']);
+    expect(labels()).toEqual(['오전 9:10 기상 알람 해제', '오전 9:20 확인 알림 발송', '오전 9:22 기상 확인']);
   });
 
   it('확인 알림에 응답이 없어도 기상 알람을 다시 울리지 않음 (D2 = B) — 확인 알림 단계에 남고, 놓침은 서버 배치가 기록', async () => {
-    await startRing(WAKE, kst(22, 480));
-    await dismissRing(WAKE, kst(22, 480));
-    await promptWake(WAKE, kst(22, 490));
+    await startRing(WAKE, kst(22, 550));
+    await dismissRing(WAKE, kst(22, 550));
+    await promptWake(WAKE, kst(22, 560));
     expect(db.wake.phase).toBe('prompt');
     expect(me()).toBe('알람 울림 · 기상 확인 전');
     expect((await getWakeCheck())!.phase).toBe('prompt');
-    expect(labels()).toEqual(['오전 8:00 기상 알람 해제', '오전 8:10 확인 알림 발송']); // 재알람 기록 없음
+    expect(labels()).toEqual(['오전 9:10 기상 알람 해제', '오전 9:20 확인 알림 발송']); // 재알람 기록 없음
   });
 
   it('미루면 울리는 중 표시를 지우고 미루기를 기록 (목업 A.snooze)', async () => {
-    await startRing(WAKE, kst(22, 480));
-    await snoozeRing(WAKE, 10, kst(22, 480));
-    expect(me()).toBe('취침 중 · 오전 8:00 알람');
-    expect(labels()).toEqual(['오전 8:00 기상 알람 10분 미루기']);
+    await startRing(WAKE, kst(22, 550));
+    await snoozeRing(WAKE, 10, kst(22, 550));
+    expect(me()).toBe('취침 중 · 오전 9:10 알람');
+    expect(labels()).toEqual(['오전 9:10 기상 알람 10분 미루기']);
   });
 
   it('미루기는 3번까지 — 횟수를 getRing이 돌려주고, 한도에 닿으면 4번째는 기록 없이 무시 (D3 기본안 A)', async () => {
     expect(await getRing(WAKE)).toMatchObject({ snoozeCount: 0, snoozeLimit: 3 });
     for (const [index, minutes] of [5, 10, 15].entries()) {
-      await startRing(WAKE, kst(22, 480 + index * 10));
-      await snoozeRing(WAKE, minutes, kst(22, 480 + index * 10));
+      await startRing(WAKE, kst(22, 550 + index * 10));
+      await snoozeRing(WAKE, minutes, kst(22, 550 + index * 10));
       expect((await getRing(WAKE))!.snoozeCount).toBe(index + 1);
     }
-    expect(labels()).toEqual(['오전 8:00 기상 알람 5분 미루기', '오전 8:10 기상 알람 10분 미루기', '오전 8:20 기상 알람 15분 미루기']);
+    expect(labels()).toEqual(['오전 9:10 기상 알람 5분 미루기', '오전 9:20 기상 알람 10분 미루기', '오전 9:30 기상 알람 15분 미루기']);
     const snoozedUntil = (await getSnooze())!.at;
-    await startRing(WAKE, kst(22, 515));
-    await snoozeRing(WAKE, 5, kst(22, 515)); // 한도 — 무시
+    await startRing(WAKE, kst(22, 585));
+    await snoozeRing(WAKE, 5, kst(22, 585)); // 한도 — 무시
     expect(db.events).toHaveLength(3);
     expect((await getRing(WAKE))!.snoozeCount).toBe(3);
-    expect(snoozedUntil.getTime()).toBe(kst(22, 515).getTime()); // 마지막 미루기(8:20 + 15분)가 그대로
+    expect(snoozedUntil.getTime()).toBe(kst(22, 585).getTime()); // 마지막 미루기(9:30 + 15분)가 그대로
   });
 
   it('해제하면 미룬 횟수는 새로 시작', async () => {
-    await snoozeRing(WAKE, 10, kst(22, 480));
+    await snoozeRing(WAKE, 10, kst(22, 550));
     expect((await getRing(WAKE))!.snoozeCount).toBe(1);
-    await dismissRing(WAKE, kst(22, 490));
+    await dismissRing(WAKE, kst(22, 560));
     expect((await getRing(WAKE))!.snoozeCount).toBe(0);
   });
 
   it('울림에 출발 시각이 실려 "이만큼 미루면 늦어요" 판단에 씀 (서버 꾸러미 departAt과 같은 계산)', async () => {
     const ring = (await getRing(WAKE))!;
-    expect(formatTime(ring.departAt!)).toBe('오전 9:00'); // 약속 10:00 − 이동 50분 − 여유 10분
+    expect(formatTime(ring.departAt!)).toBe('오전 10:15'); // 약속 11:00 − 이동 35분 − 여유 10분
   });
 
   it('출발 알람이 꺼져 있거나 없으면 departAt은 null — 폰 꾸러미가 출발 알람 행이 있을 때만 departAt을 넣는 것과 같음', async () => {
@@ -710,16 +710,16 @@ describe('H07 · H08 기상 알람 → 해제 → 확인 알림 → 직접 응�
   });
 
   it('미루기 · 해제 없이 나가면 울리는 중 표시만 지우고 기록은 없음', async () => {
-    await startRing(WAKE, kst(22, 480));
+    await startRing(WAKE, kst(22, 550));
     await stopRing(WAKE);
-    expect(me()).toBe('취침 중 · 오전 8:00 알람');
+    expect(me()).toBe('취침 중 · 오전 9:10 알람');
     expect(db.wake.phase).toBe('idle');
     expect(db.events).toHaveLength(0);
   });
 
   it('준비 · 출발 울림의 머리글은 폰 알림과 같은 글자, 기상은 기본 머리글 (이슈 #230)', async () => {
-    expect((await getRing('a1:PREPARE'))!.notice).toBe('오전 9:00 출발까지 30분');
-    expect((await getRing('a1:DEPARTURE'))!.notice).toBe('지금 나가면 오전 9:50 도착 · 여유 10분');
+    expect((await getRing('a1:PREPARE'))!.notice).toBe('오전 10:15 출발까지 45분');
+    expect((await getRing('a1:DEPARTURE'))!.notice).toBe('지금 나가면 오전 10:50 도착 · 여유 10분');
     expect((await getRing(WAKE))!.notice).toBeUndefined();
   });
 
@@ -727,28 +727,28 @@ describe('H07 · H08 기상 알람 → 해제 → 확인 알림 → 직접 응�
     db.disabledKinds.add('a1:DEPARTURE');
     expect((await getRing('a1:PREPARE'))!.notice).toBeUndefined();
     db.disabledKinds.delete('a1:DEPARTURE');
-    db.appointments.find((x) => x.id === 'a1')!.manual = { travelMinutes: 60, times: { DEPARTURE: kst(22, 540) } }; // 출발 알람은 9:00 그대로 + 이동 60분 → 도착 10:00
-    expect((await getRing('a1:DEPARTURE'))!.notice).toBe('지금 나가면 오전 10:00 도착 · 여유 없음');
+    db.appointments.find((x) => x.id === 'a1')!.manual = { travelMinutes: 60, times: { DEPARTURE: kst(22, 600) } }; // 출발 알람을 10:00으로 + 이동 60분 → 도착 11:00
+    expect((await getRing('a1:DEPARTURE'))!.notice).toBe('지금 나가면 오전 11:00 도착 · 여유 없음');
   });
 
   it('기상 확정한 알람은 다시 울려도 판정 · 기록을 그대로 둠', async () => {
-    await startRing(WAKE, kst(22, 480));
-    await dismissRing(WAKE, kst(22, 480));
-    await confirmWake(WAKE, 'auto', kst(22, 490));
-    await startRing(WAKE, kst(22, 495));
+    await startRing(WAKE, kst(22, 550));
+    await dismissRing(WAKE, kst(22, 550));
+    await confirmWake(WAKE, 'auto', kst(22, 560));
+    await startRing(WAKE, kst(22, 565));
     expect(db.wake.phase).toBe('confirmed');
-    await dismissRing(WAKE, kst(22, 495));
-    await snoozeRing(WAKE, 5, kst(22, 495)); // 확정 뒤에 미뤄도 기록이 붙지 않음
+    await dismissRing(WAKE, kst(22, 565));
+    await snoozeRing(WAKE, 5, kst(22, 565)); // 확정 뒤에 미뤄도 기록이 붙지 않음
     expect(db.wake.phase).toBe('confirmed');
-    expect(me()).toBe('기상 완료 · 오전 8:01');
-    expect(labels()).toEqual(['오전 8:00 기상 알람 해제', '오전 8:01 기상 확인']);
+    expect(me()).toBe('기상 완료 · 오전 9:11');
+    expect(labels()).toEqual(['오전 9:10 기상 알람 해제', '오전 9:11 기상 확인']);
   });
 
   it('준비 · 출발 알람은 해제만 기록하고 기상 판정은 그대로', async () => {
-    await startRing('a1:PREPARE', kst(22, 510));
-    await dismissRing('a1:PREPARE', kst(22, 510));
+    await startRing('a1:PREPARE', kst(22, 570));
+    await dismissRing('a1:PREPARE', kst(22, 570));
     expect(db.wake.phase).toBe('idle');
-    expect(labels()).toEqual(['오전 8:30 준비 알람 해제']);
+    expect(labels()).toEqual(['오전 9:30 준비 알람 해제']);
   });
 });
 
@@ -756,11 +756,11 @@ describe('H08 기상 확인 화면 데이터', () => {
   it('확정 전인데 아직 안 껐으면(울리기 전 · 울리는 중) 목업 빈 화면처럼 null', async () => {
     expect(await getWakeCheck(WAKE)).toBeNull();
     expect(await getWakeCheck()).toBeNull();
-    await startRing(WAKE, kst(22, 480));
+    await startRing(WAKE, kst(22, 550));
     expect(await getWakeCheck(WAKE)).toBeNull();
     await stopRing(WAKE);
     expect(await getWakeCheck()).toBeNull();
-    await dismissRing(WAKE, kst(22, 480));
+    await dismissRing(WAKE, kst(22, 550));
     expect((await getWakeCheck())!.phase).toBe('observing');
   });
 
@@ -769,68 +769,68 @@ describe('H08 기상 확인 화면 데이터', () => {
       const c = await getWakeCheck(WAKE);
       return [c!.usage, c!.recent];
     };
-    await dismissRing(WAKE, kst(22, 480));
+    await dismissRing(WAKE, kst(22, 550));
     expect(await use()).toEqual([0, 0]);
-    await promptWake(WAKE, kst(22, 490));
+    await promptWake(WAKE, kst(22, 560));
     expect(await use()).toEqual([0.4, 0]);
-    await confirmWake(WAKE, 'self', kst(22, 491));
+    await confirmWake(WAKE, 'self', kst(22, 561));
     expect(await use()).toEqual([0.4, 0]);
     expect((await getWakeCheck(WAKE))!.confirmed!.how).toBe('self');
   });
 
   it('자동 판정은 폰을 보며 일어난 값 3.2/1.4', async () => {
-    await dismissRing(WAKE, kst(22, 480));
-    await confirmWake(WAKE, 'auto', kst(22, 490));
+    await dismissRing(WAKE, kst(22, 550));
+    await confirmWake(WAKE, 'auto', kst(22, 560));
     const check = await getWakeCheck(WAKE);
-    expect([check!.usage, check!.recent, formatTime(check!.confirmed!.at)]).toEqual([3.2, 1.4, '오전 8:01']);
+    expect([check!.usage, check!.recent, formatTime(check!.confirmed!.at)]).toEqual([3.2, 1.4, '오전 9:11']);
   });
 
   it('자동 판정 기록 시각 = 누적 사용이 θ(1분)를 넘은 해제 1.5분 뒤 — 확정 · 내 상태 · 기록 모두 같은 시각 (D14)', async () => {
-    await dismissRing(WAKE, kst(22, 480));
-    await confirmWake(WAKE, 'auto', kst(22, 490)); // 판정은 관찰이 끝난 8:10
-    const wokeAt = kst(22, 481.5);
+    await dismissRing(WAKE, kst(22, 550));
+    await confirmWake(WAKE, 'auto', kst(22, 560)); // 판정은 관찰이 끝난 9:20
+    const wokeAt = kst(22, 551.5);
     expect((await getWakeCheck(WAKE))!.confirmed!.at).toEqual(wokeAt);
     expect(db.me.wakeAt).toEqual(wokeAt);
     expect(db.events.find((e) => e.label === '기상 확인')!.at).toEqual(wokeAt);
-    expect(me()).toBe('기상 완료 · 오전 8:01');
+    expect(me()).toBe('기상 완료 · 오전 9:11');
   });
 
   it('직접 응답은 응답한 시각 그대로', async () => {
-    await dismissRing(WAKE, kst(22, 480));
-    await promptWake(WAKE, kst(22, 490));
-    await confirmWake(WAKE, 'self', kst(22, 491));
-    expect(db.me.wakeAt).toEqual(kst(22, 491));
-    expect(formatTime((await getWakeCheck(WAKE))!.confirmed!.at)).toBe('오전 8:11');
+    await dismissRing(WAKE, kst(22, 550));
+    await promptWake(WAKE, kst(22, 560));
+    await confirmWake(WAKE, 'self', kst(22, 561));
+    expect(db.me.wakeAt).toEqual(kst(22, 561));
+    expect(formatTime((await getWakeCheck(WAKE))!.confirmed!.at)).toBe('오전 9:21');
   });
 
   it('자동 판정이어도 해제 시각을 모르거나 θ를 못 넘으면 넘겨받은 시각', async () => {
-    await confirmWake(WAKE, 'auto', kst(22, 490)); // 해제 기록 없음
-    expect(db.me.wakeAt).toEqual(kst(22, 490));
+    await confirmWake(WAKE, 'auto', kst(22, 560)); // 해제 기록 없음
+    expect(db.me.wakeAt).toEqual(kst(22, 560));
 
     delete db.wakeConfirmations[WAKE];
     const theta = db.wakeThetaMinutes;
     db.wakeThetaMinutes = 4; // 시연 누적 사용 3.2분보다 큼
     try {
-      await dismissRing(WAKE, kst(22, 480));
-      await confirmWake(WAKE, 'auto', kst(22, 490));
-      expect(db.me.wakeAt).toEqual(kst(22, 490));
+      await dismissRing(WAKE, kst(22, 550));
+      await confirmWake(WAKE, 'auto', kst(22, 560));
+      expect(db.me.wakeAt).toEqual(kst(22, 560));
     } finally {
       db.wakeThetaMinutes = theta;
     }
   });
 
   it('이미 확정한 알람은 다시 확정해도 처음 판정 그대로', async () => {
-    await dismissRing(WAKE, kst(22, 480));
-    await confirmWake(WAKE, 'auto', kst(22, 490));
-    await confirmWake(WAKE, 'self', kst(22, 500));
+    await dismissRing(WAKE, kst(22, 550));
+    await confirmWake(WAKE, 'auto', kst(22, 560));
+    await confirmWake(WAKE, 'self', kst(22, 570));
     const check = await getWakeCheck(WAKE);
-    expect([check!.confirmed!.how, formatTime(check!.confirmed!.at)]).toEqual(['auto', '오전 8:01']);
-    expect(labels()).toEqual(['오전 8:00 기상 알람 해제', '오전 8:01 기상 확인']);
+    expect([check!.confirmed!.how, formatTime(check!.confirmed!.at)]).toEqual(['auto', '오전 9:11']);
+    expect(labels()).toEqual(['오전 9:10 기상 알람 해제', '오전 9:11 기상 확인']);
   });
 
   it('확정한 판정의 사용 시간은 다른 기상 알람이 울려도 그대로', async () => {
-    await dismissRing(WAKE, kst(22, 480));
-    await confirmWake(WAKE, 'auto', kst(22, 490));
+    await dismissRing(WAKE, kst(22, 550));
+    await confirmWake(WAKE, 'auto', kst(22, 560));
     db.wake = { ...db.wake, alarmId: 'other:WAKE', phase: 'ringing', usage: 0, recent: 0 }; // 다른 기상 알람이 울림
     const check = await getWakeCheck(WAKE);
     expect([check!.usage, check!.recent, check!.confirmed!.how]).toEqual([3.2, 1.4, 'auto']);

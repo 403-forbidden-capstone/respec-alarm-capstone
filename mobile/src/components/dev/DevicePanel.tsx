@@ -39,10 +39,10 @@ type Props = {
 };
 
 const TIMES = [
-  ['morning', '아침 07:55'],
+  ['morning', '아침 09:05'],
   ['evening', '전날 밤 21:00'],
-  ['moving', '이동 중 09:10'],
-  ['arrived', '도착 09:50'],
+  ['moving', '이동 중 10:25'],
+  ['arrived', '도착 10:50'],
 ] as const;
 
 // 데이터 모드 고르기 — 웹 기본이 가짜라 가짜가 왼쪽 (/dev/screens 토글은 실데이터가 왼쪽)
