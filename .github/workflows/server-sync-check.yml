@@ -25,6 +25,16 @@ on:
       - 'supabase/functions/suggestion-apply/**'
       - 'supabase/functions/wake-check/**'
       - 'supabase/functions/suggestion-generate/**'
+      - 'supabase/functions/voice-session/**'
+      - 'supabase/functions/voice-turn/**'
+      - 'supabase/functions/voice-commit/**'
+      - 'supabase/functions/voice-live-token/**'
+      - 'supabase/functions/routine-live-token/**'
+      - 'supabase/functions/timetable-extract/**'
+      - 'supabase/functions/weekly-summary/**'
+      - 'supabase/functions/alarm-briefing/**'
+      - 'supabase/functions/alarm-briefing-device/**'
+      - 'supabase/functions/group-status-device/**'
       - '!supabase/functions/**/*.test.ts'
   workflow_dispatch:
     inputs:
