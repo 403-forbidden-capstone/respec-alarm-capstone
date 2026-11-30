@@ -1,7 +1,7 @@
 -- 서버 자동 넘김(E4, 20261129120000_server_auto_failover.sql) 운영 조작 — 마이그레이션 아님, Supabase 대시보드 → SQL Editor에서 필요한 블록만 실행
 -- 자동 넘김: 1분마다 DB가 서버 /health를 GET(api) · 스케줄러 하트비트를 봄(scheduler). 5번 중 3번 실패 → down, 5번 연속 성공 → up
 --   api down       get_server_routes()가 Edge 사본이 있는 함수(edge_fallback = true)를 edge로 → 앱은 1분 안에 Edge
---   scheduler down run_job이 server 5분 작업(wake-check · alarm-roll)을 바로 Edge로
+--   scheduler down run_job이 server 짧은 주기 작업(wake-check · alarm-roll · voice-commit)을 바로 Edge로
 -- 이 파일의 어떤 블록도 server_routes의 mode(전환 · 되돌리기)를 안 바꿈 — 그것은 supabase/README.md "서버 전환 스위치"
 
 

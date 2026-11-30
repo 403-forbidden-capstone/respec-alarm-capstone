@@ -52,7 +52,7 @@ select vault.create_secret('<service_role 키>', 'service_role_key');
 
 ## 서버 전환 스위치 (`20261114100000_server_switch.sql`, M1 · 이슈 #475)
 
-알람 계산을 Edge 함수에서 FastAPI 서버(EC2)로 옮기는 동안, 어디서 돌지를 DB 표 한 줄로 정하고 언제든 Edge로 되돌리게 하는 스위치. 값은 전부 `edge`로 시작해서 적용만으로는 동작이 안 바뀜. 위 "배치"의 `wake-check` · `alarm-roll` · `suggestion-generate` 예약 명령은 이 파일부터 `private.invoke_edge_function(이름)` 대신 `private.run_job(이름)`을 부름 (`voice-auto-commit` · 친구 cron은 그대로).
+알람 계산을 Edge 함수에서 FastAPI 서버(EC2)로 옮기는 동안, 어디서 돌지를 DB 표 한 줄로 정하고 언제든 Edge로 되돌리게 하는 스위치. 값은 전부 `edge`로 시작해서 적용만으로는 동작이 안 바뀜. 위 "배치"의 `wake-check` · `alarm-roll` · `suggestion-generate` 예약 명령은 이 파일부터 `private.invoke_edge_function(이름)` 대신 `private.run_job(이름)`을 부름 (`voice-auto-commit` · 친구 cron은 그대로(`voice-auto-commit`은 `20261130011500`부터 `run_job`)).
 
 | 이름 | 무엇 | 누가 읽고 씀 |
 |---|---|---|
@@ -66,11 +66,11 @@ select vault.create_secret('<service_role 키>', 'service_role_key');
 
 | role | 쓰는 곳 | `edge` · `shadow` | `server` |
 |---|---|---|---|
-| `poll`(기본) | 5분마다 도는 `wake-check` · `alarm-roll` | Edge를 부름 | 서버 성공 기록(`last_success_at`)이 12분 안이면 건너뜀, 없으면 Edge를 부름 |
+| `poll`(기본) | 5분마다 도는 `wake-check` · `alarm-roll`, 10분마다 도는 `voice-commit`(자동 정리) | Edge를 부름 | 서버 성공 기록(`last_success_at`)이 12분 안이면 건너뜀, 없으면 Edge를 부름 |
 | `primary` | `suggestion-generate` 정시(18:00 KST) | Edge를 부름 | 건너뜀 (서버가 같은 시각에 하는 중) |
 | `safety` | `suggestion-generate` 안전망(18:15 KST, 새 cron `suggestion-generate-safety`) | 아무것도 안 함 (정시 호출이 이미 Edge를 불렀음) | 오늘(한국 날짜) 서버 성공 기록이 있으면 건너뜀, 없으면 Edge를 부름 |
 
-- Edge가 같은 일을 두 번 해도 기록 · 푸시는 한 번만 남음 (DB 유니크 키 · `claim_wake_nudges` · `roll_insert_occurrence` · 제안 유일 인덱스)
+- Edge가 같은 일을 두 번 해도 기록 · 푸시는 한 번만 남음 (DB 유니크 키 · `claim_wake_nudges` · `roll_insert_occurrence` · 제안 유일 인덱스 · 자동 정리는 대화 줄의 `rev` 조건 저장)
 - 값 바꾸기(전환 · 되돌리기)는 마이그레이션이 아니라 운영 조작 — Supabase SQL 편집기에서 직접. 반영은 앱이 표를 다시 읽을 때(함수), 다음 회차(작업)
 
 ```sql
@@ -128,7 +128,7 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 |---|---|
 | 표 `server_health` | 대상마다 한 줄. `api` = 앱 함수 길 — DB가 1분마다 `probe_url`(기본 `https://api.respecalarm.com/health`, nginx → api 컨테이너까지 앱과 같은 길)을 pg_net으로 GET. `scheduler` = 예약 작업 — `server_heartbeat.alive_at`(스케줄러가 60초마다 씀)이 90초 안인지. `recent` = 최근 관찰 10개(o 성공 · f 실패 · u 모름) |
 | 표 `server_health_events` | `up` ↔ `down`이 바뀐 순간마다 한 줄 (운영 페이지 `/ops`가 읽을 것). 90일 지나면 지움 |
-| `server_routes.edge_fallback` | `true`(기본, 지금 모든 줄) = Edge에 사본이 있어 넘겨도 됨. `false` = 서버에만 있는 함수(앞으로 AI 함수) — 넘기지 않음, `mode`는 `server`만 가능(제약) |
+| `server_routes.edge_fallback` | `true`(기본, 지금 모든 줄) = Edge에 사본이 있어 넘겨도 됨. `false` = 서버에만 있는 함수 — 넘기지 않음(AI 함수는 Edge 사본을 남겨 `true`), `mode`는 `server`만 가능(제약) |
 | `private.check_server_health()` | pg_cron `server-health`(1분마다)가 부름. 관찰 → 판정 → 바뀌면 기록 |
 | `get_server_routes()` | `api`가 `down`이면 `edge_fallback` 줄을 `edge`로 돌려줌 (demo-me 예외 · canary 규칙은 그대로, 돌려주는 모양도 그대로) |
 | `private.run_job()` | `scheduler`가 `down`이면 `server` 짧은 주기 작업(`wake-check` · `alarm-roll` · `voice-commit`)을 서버 성공 기록과 상관없이 바로 Edge로. `edge_fallback = false` 작업은 서버가 멈춰도 Edge를 안 부름. 하루 한 번 제안(primary · safety)은 그대로 |

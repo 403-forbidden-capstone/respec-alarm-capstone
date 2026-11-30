@@ -87,7 +87,7 @@
     { "main": "supabase/functions/suggestion-generate/", "server": ["api/app/jobs_server.py", "api/app/jobs.py"] },
     { "main": "supabase/functions/voice-session/", "server": ["api/app/routers/voice_session.py"] },
     { "main": "supabase/functions/voice-turn/", "server": ["api/app/routers/voice_turn.py"] },
-    { "main": "supabase/functions/voice-commit/", "server": ["api/app/routers/voice_commit.py"] },
+    { "main": "supabase/functions/voice-commit/", "server": ["api/app/routers/voice_commit.py", "api/app/jobs_server.py", "api/app/jobs.py"] },
     { "main": "supabase/functions/voice-live-token/", "server": ["api/app/routers/voice_live_token.py"] },
     { "main": "supabase/functions/routine-live-token/", "server": ["api/app/routers/routine_live_token.py"] },
     { "main": "supabase/functions/timetable-extract/", "server": ["api/app/routers/timetable_extract.py"] },
