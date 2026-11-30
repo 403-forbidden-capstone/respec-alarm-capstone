@@ -32,7 +32,6 @@ import {
   type AppointmentDetail,
   type AppointmentDraft,
   type AppointmentPatch,
-  type DepartCheck,
   type EditScope,
   type Estimate,
   type PlacePendingDraft,
@@ -71,7 +70,7 @@ import { filterPlaces } from './places';
 import * as real from './real';
 import { getNearestPreviewRing, getPreviewRing, isPreviewAlarmId, nextPreviewAlarm, parsePreviewAlarmId } from './ringPreview';
 import { repeatLabel, repeatToRrule, rruleToRepeat } from './repeat';
-import { pickMorningSource, toDepartCheck, toMorningPlan, morningDay, wakeAlarmOf, type MorningSource } from './morning';
+import { pickMorningSource, toMorningPlan, morningDay, wakeAlarmOf, type MorningSource } from './morning';
 import { ringNotice } from './notice';
 import { changedAlarms, CONFIRM_MOVE_MINUTES, draftAt, initialTime, ringingKinds } from './schedule';
 import type { StandaloneInput } from './request';

@@ -278,6 +278,8 @@ export default function HomeScreen() {
       {(() => {
         const progress = dayProgressOf(morning, current);
         const trip = tripCardOf(morning, current);
+        // 이동 카드가 먼저 — 출발 기록 없이 도착만 있어도 '도착했어요' (tripCardOf), 이동 카드가 없을 때만 출발 전 아침 카드
+        if (trip && morning) return <TripCard view={trip} progress={progress} onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })} />;
         if (morning && morningCardVisible(morning, current))
           return (
             <MorningCard
@@ -287,7 +289,6 @@ export default function HomeScreen() {
               onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })}
             />
           );
-        if (trip && morning) return <TripCard view={trip} progress={progress} onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })} />;
         return null;
       })()}
       {/* 위치로 잡은 출발 · 도착 — 출발하면 아침 카드가 빠지고 이 줄이 그 자리를 이음 */}

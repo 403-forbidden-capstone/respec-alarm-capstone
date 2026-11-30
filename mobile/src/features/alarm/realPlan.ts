@@ -18,8 +18,7 @@ import { commitKeyFor, forgetCommitKey, hasCommitKey } from './commitKey';
 import { forgetDetail, recallDetail, rememberDetail } from './detailCache';
 import { dropEdits, MAX_EDITS_PER_REQUEST, peekEdits, queueEdit } from './editQueue';
 import { createEdits, fromEditRow, settingsEdits, toEditPayloads, type EditLogLine, type SettingsAfter } from './edits';
-import { toStandaloneAppointment, TRAVEL_SOURCE_LABEL } from './map';
-import { toDepartCheck } from './morning';
+import { toStandaloneAppointment } from './map';
 import { rememberPlaces, toPlace, uniqueByName, validNear, type PlaceDto } from './places';
 import {
   createCommitBody,
@@ -47,7 +46,6 @@ import {
   type AlarmPreview,
   type AlarmSettingsDraft,
   type AppointmentDraft,
-  type DepartCheck,
   type PlacePendingDraft,
   type PlacePendingSaved,
   type Estimate,

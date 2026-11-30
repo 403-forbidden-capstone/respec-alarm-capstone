@@ -20,7 +20,7 @@ export function MorningCard({ plan, current, progress, onPress }: Props) {
   const view = morningCardView(plan, null, current);
   return (
     <Card>
-      <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${plan.title} 알람 설정 열기`} style={({ pressed }) => pressed && styles.pressed}>
+      <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${plan.title} 알람 설정 열기`, progress?.spoken].filter(Boolean).join(' · ')} style={({ pressed }) => pressed && styles.pressed}>
         <Text variant="bodyLarge" weight={600}>
           {keepWords(view.summary)}
         </Text>
@@ -34,7 +34,7 @@ export function MorningCard({ plan, current, progress, onPress }: Props) {
         </Text>
         {progress ? (
           <View style={styles.rail}>
-            <StepRail items={progress.rail} accessibilityLabel={progress.spoken} />
+            <StepRail items={progress.rail} />
           </View>
         ) : null}
       </Pressable>

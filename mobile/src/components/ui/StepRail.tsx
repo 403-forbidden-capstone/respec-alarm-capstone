@@ -13,10 +13,10 @@ const RING = 3;
 
 // 점 줄 — AlarmCard(홈 다음 알람)의 기상 → 준비 → 출발 → 일정 줄과 같은 모양에 칸마다 상태를 더한 것 (위 간격은 부르는 쪽이 줌)
 //   done = 강조색으로 채움 · now = 강조색 + 바깥 고리 · 시각 · 이름 굵게 · next = 흰 바탕 · 옅은 테두리 (AlarmCard 꺼진 점)
-export function StepRail({ items, accessibilityLabel }: { items: readonly RailItem[]; accessibilityLabel?: string }) {
+export function StepRail({ items }: { items: readonly RailItem[] }) {
   const accent = useAccent();
   return (
-    <View style={styles.steps} accessible={accessibilityLabel != null} accessibilityLabel={accessibilityLabel}>
+    <View style={styles.steps}>
       {items.map((it, i) => {
         const nextState = items[i + 1]?.state;
         const lit = it.state === 'done' && (nextState === 'done' || nextState === 'now');

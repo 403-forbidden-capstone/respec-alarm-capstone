@@ -67,12 +67,15 @@ describe('오늘 진행 표시줄', () => {
     expect(dayProgressOf(plan(), at('8:10'))?.spoken).toBe('오늘 진행 — 기상 오전 8:03 · 준비 예정 오전 8:30 · 출발 예정 오전 9:00 · 도착 예정 오전 9:50');
   });
 
-  it('도착(없으면 약속) + 60분 뒤 숨김', () => {
-    const p = plan({ departedAt: at('8:58'), arrivedAt: at('9:49') });
-    expect(dayProgressOf(p, at('10:48'))).not.toBeNull();
-    expect(dayProgressOf(p, at('10:49'))).toBeNull();
-    expect(dayProgressOf(plan(), at('10:59'))).not.toBeNull();
-    expect(dayProgressOf(plan(), at('11:00'))).toBeNull();
+  it('약속 + 60분 뒤 숨김 — 이동 카드(tripCardOf)와 같은 때, 일찍 도착해도 같음', () => {
+    const early = plan({ departedAt: at('8:58'), arrivedAt: at('9:49') }); // 약속 10:00보다 일찍 도착
+    expect(dayProgressOf(early, at('10:59'))).not.toBeNull();
+    expect(dayProgressOf(early, at('11:00'))).not.toBeNull();
+    expect(dayProgressOf(early, at('11:01'))).toBeNull();
+    expect(dayProgressOf(plan(), at('11:00'))).not.toBeNull();
+    expect(dayProgressOf(plan(), at('11:01'))).toBeNull();
+    // 이동 카드와 같은 때 사라짐
+    expect([at('11:00'), at('11:01')].map((t) => [tripCardOf(early, t) != null, dayProgressOf(early, t) != null])).toEqual([[true, true], [false, false]]);
   });
 
   it('저녁에는 숨김', () => {

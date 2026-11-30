@@ -2,12 +2,9 @@
 //   (시험: __tests__/progress.test.ts). 그리기는 components/ui/StepRail.tsx (카드 안 점 줄)
 import { addMinutes, formatTime, timeParts } from '@/lib/format';
 
-import { departReference } from './morning';
+import { departReference, TRIP_CARD_AFTER_MINUTES } from './morning';
 import { isEvening } from './schedule';
 import type { MorningPlan } from './types';
-
-// 약속(도착 기록이 있으면 도착) 뒤에도 표시줄을 이만큼 더 둠
-export const PROGRESS_AFTER_MINUTES = 60;
 
 export type DayStepStatus = 'done' | 'now' | 'next';
 
@@ -39,7 +36,7 @@ export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgr
   if (!plan || isEvening(current)) return null;
   const t = current.getTime();
   if (!(t >= plan.wakeAt.getTime() || plan.wakeConfirmedAt != null)) return null;
-  if (t >= addMinutes(plan.arrivedAt ?? plan.at, PROGRESS_AFTER_MINUTES).getTime()) return null;
+  if (t > addMinutes(plan.at, TRIP_CARD_AFTER_MINUTES).getTime()) return null; // 이동 카드(tripCardOf)와 같이 약속 + 60분까지 — 일찍 도착해도 같음
 
   const left = plan.departedAt != null || plan.arrivedAt != null; // 이미 나섬
   const prepStart = plan.prepareStartedAt ?? (plan.prepareAt != null && plan.prepareAt.getTime() <= t ? plan.prepareAt : null);
