@@ -177,7 +177,7 @@ export const db = {
   voiceTone: null as VoiceTone | null, // 가짜 모드 설정 > AI 음성 브리핑 말소리 (profiles.preferred_voice_tone) — 비면 자동. 말소리 축의 자동 값을 대신함
   wakeMargin: 'NORMAL' as WakeMargin, // 가짜 모드 프로필의 깨우는 여유 (보통 = 기록의 0.8 분위수)
   wakeThetaMinutes: 1, // 기상 판정 기준 θ
-  me: { wakeAt: null as Date | null, departAt: null as Date | null, arriveAt: null as Date | null },
+  me: { wakeAt: null as Date | null, prepareStartedAt: null as Date | null, departAt: null as Date | null, arriveAt: null as Date | null }, // prepareStartedAt = 준비 시작 기록 (DB prepare_started_at) — 홈 '준비 중'과 그룹 내 줄이 같이 읽음
   // 지금 진행 중인 기상 판정 (목업 S.wake · S.ring) — 기상 알람 하나만. 홈 · 그룹의 내 상태가 읽음
   wake: {
     alarmId: null as string | null,

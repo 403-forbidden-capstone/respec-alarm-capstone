@@ -228,6 +228,7 @@ export type DayRow = {
   participant_id: string;
   est_travel_minutes: number | null;
   travel_source: ParticipantRow['travel_source'];
+  prepare_started_at: string | null;
   departed_at: string | null;
   arrived_at: string | null;
   appointments: Pick<AppointmentRow, 'appointment_id' | 'title' | 'appointment_at' | 'dest_name'>;
@@ -248,6 +249,7 @@ export function toMorningSource(row: DayRow): MorningSource {
       const time = toAlarmTime(alarm);
       return time ? [time] : [];
     }),
+    prepareStartedAt: row.prepare_started_at ? parseDbTime(row.prepare_started_at) : null,
     departedAt: row.departed_at ? parseDbTime(row.departed_at) : null,
     arrivedAt: row.arrived_at ? parseDbTime(row.arrived_at) : null,
   };

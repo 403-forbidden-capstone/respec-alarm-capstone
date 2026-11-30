@@ -1,5 +1,6 @@
 // 홈 '오늘 진행' 표시줄 계산 — 기상 → 준비 → 출발(이동) → 도착 네 단계의 상태와 시각 글자. 데이터를 읽지 않고 값만 받는 순수 함수
 //   (시험: __tests__/progress.test.ts). 그리기는 components/ui/StepRail.tsx (카드 안 점 줄)
+//   준비 중 = 준비 시작 기록이 있을 때만 (그룹 화면 social/map.ts wakeStateOf와 같은 규칙) — 알람 시각이 지났다고 짐작하지 않음
 import { addMinutes, formatTime, timeParts } from '@/lib/format';
 
 import { departReference, TRIP_CARD_AFTER_MINUTES } from './morning';
@@ -39,7 +40,7 @@ export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgr
   if (t > addMinutes(plan.at, TRIP_CARD_AFTER_MINUTES).getTime()) return null; // 이동 카드(tripCardOf)와 같이 약속 + 60분까지 — 일찍 도착해도 같음
 
   const left = plan.departedAt != null || plan.arrivedAt != null; // 이미 나섬
-  const prepStart = plan.prepareStartedAt ?? (plan.prepareAt != null && plan.prepareAt.getTime() <= t ? plan.prepareAt : null);
+  const prepStart = plan.prepareStartedAt;
 
   // 1 기상
   const wakeDone = plan.wakeConfirmedAt != null || prepStart != null || left;
