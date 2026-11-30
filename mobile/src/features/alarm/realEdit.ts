@@ -4,13 +4,17 @@
 //   · 확인(needsConfirm)은 서버 needs_confirm만 믿음 — 서버는 고치는 일정 자신의 알람이 5분 이상 늦춰질 때만 묻고(D67), 앱 schedule.ts needsMoveConfirm(앞당김도 묻는 옛 규칙)은 이 길에서 안 씀
 //   · 삭제: 앱이 5초 토스트 뒤(또는 화면을 떠날 때) deleteAppointment를 부름 — 5초 안에 되돌리면 안 부름. restoreAppointment는 이미 지운 뒤의 되돌리기 (서버: 이번만 지운 회차만 되살림)
 //   · 오류: 서버 코드 · details.reason을 사용자 문구로 (editError). 네트워크 · 시간 초과 등은 lib/edge가 이미 한국어 문구의 EdgeError로 던지므로 그대로
+//   · 판(expected_updated_at, 서버 2-12): 수정 요청에만 — H03을 읽을 때 기억한 약속 updated_at(detailCache)을 그대로 보내, 그 뒤 다른 곳에서 고쳐졌으면 서버가 CONFLICT(409)로 거절.
+//     수정 응답에는 새 판이 없어 저장 직후 되돌리기는 withoutVersion으로 판 없이 보냄. 삭제 · 되돌리기 · 나가기는 계약에 판 칸이 없음
+//   · 결과를 모르는 실패(시간 초과 · NETWORK · INTERNAL)와 409는 서버가 이미 저장했거나 다른 값일 수 있어 syncNow로 폰을 서버 값에 맞추고 H03 기억을 비움 (화면은 useScheduleEdit가 다시 읽음)
 //   · 쓰기는 자동 재시도하지 않음 (realPlan.ts와 같은 방침). 서버가 같은 요청을 두 번 받아도 같은 결과로 끝나게 만들어져 있어 사용자가 다시 눌러도 안전
 import { applyCommit, syncNow } from '@/lib/alarmSync';
 import { parseDbTime } from '@/lib/dbTime';
 import { callEdge, EdgeError } from '@/lib/edge';
 import { UserError } from '@/lib/errors';
 
-import { forgetDetail } from './detailCache';
+import { forgetDetail, recallVersion } from './detailCache';
+import { editFailureKind } from './editFailure';
 import { repeatToRrule } from './repeat';
 import type { AlarmChange, AlarmKind, AppointmentPatch, EditScope, UpdateOptions, UpdateResult } from './types';
 
@@ -55,12 +59,13 @@ export function toEditPatch(patch: AppointmentPatch): EditPatchBody {
   return body;
 }
 
-export const updateBody = (id: string, patch: AppointmentPatch, scope: EditScope, confirmed: boolean) => ({
+export const updateBody = (id: string, patch: AppointmentPatch, scope: EditScope, confirmed: boolean, expectedUpdatedAt?: string) => ({
   action: 'UPDATE' as const,
   appointment_id: id,
   scope,
   patch: toEditPatch(patch),
   ...(confirmed ? { confirmed: true } : {}),
+  ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}),
 });
 
 // ---------------------------------------------------------------------------
@@ -123,6 +128,13 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
   try {
     return await callEdge<T>('appointment-edit', body, { timeoutMs: EDIT_TIMEOUT_MS });
   } catch (e) {
+    if (editFailureKind(e)) {
+      // 서버가 저장했는지 모르거나(시간 초과 등) 다른 값이 저장돼 있음(409) — 폰 알람 · 화면을 서버 값에 맞춤 (기다리지 않음 · 던지지 않음)
+      if (typeof body.appointment_id === 'string') forgetDetail(body.appointment_id);
+      void Promise.resolve()
+        .then(() => syncNow())
+        .catch((err: unknown) => warnDev('실패 뒤 맞추기 실패', err));
+    }
     throw editError(e);
   }
 }
@@ -155,7 +167,8 @@ async function afterSaved(res: EditCommon, id: string): Promise<void> {
 
 // 일정 고치기 — needsConfirm이면 서버가 저장하지 않고 돌려준 것: 화면이 확인 시트로 묻고 { confirmed: true }로 같은 값을 다시 부름. 저장됐으면 changes는 시각이 바뀐 기상 · 준비 · 출발
 export async function updateAppointment(id: string, patch: AppointmentPatch, scope: EditScope, options: UpdateOptions = {}): Promise<UpdateResult> {
-  const res = await call<EditUpdateResponse>(updateBody(id, patch, scope, options.confirmed === true));
+  const version = options.withoutVersion ? undefined : recallVersion(id);
+  const res = await call<EditUpdateResponse>(updateBody(id, patch, scope, options.confirmed === true, version));
   const changes = toAlarmChanges(res.changes);
   if (res.needs_confirm && !res.saved) return { changes, needsConfirm: true };
   await afterSaved(res, id);

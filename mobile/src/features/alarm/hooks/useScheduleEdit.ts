@@ -20,6 +20,7 @@ import {
   UNDO_MS,
   type ScheduleEditValue,
 } from '../editSheet';
+import { recoverFromEditFailure } from '../editFailure';
 import { homeOf } from '../placeSheet';
 import type { AlarmChange } from '../schedule';
 import type { Appointment, AppointmentPatch, EditScope } from '../types';
@@ -83,6 +84,18 @@ export function useScheduleEdit({ appointment: a, reload }: Args) {
   const change = (patch: Partial<ScheduleEditValue>) => setValue((v) => ({ ...v, ...patch }));
 
   // ── 저장 ──
+  // 409(읽은 뒤 약속이 바뀜) · 결과를 모르는 실패(시간 초과 등): 상세를 다시 읽고 시트를 닫음 — 옛 "바뀌는 알람" 목록(확인 시트)과 고친 값은 버림.
+  //   다시 열면 새로 읽은 값으로 채워짐. 폰 알람은 realEdit.ts가 이미 서버 값에 맞추는 중. 그 밖의 오류는 그대로 던져 useAction이 문구를 보임
+  async function recovering(task: () => Promise<void>) {
+    try {
+      await task();
+    } catch (e) {
+      if (!(await recoverFromEditFailure(e, { reload, toast }))) throw e;
+      setMove(null);
+      setStep(null);
+    }
+  }
+
   async function submit(patch: AppointmentPatch, undo: AppointmentPatch, scope: EditScope, confirmed: boolean) {
     const result = await updateAppointment(a.id, patch, scope, confirmed ? { confirmed: true } : {});
     if (result.needsConfirm) {
@@ -97,11 +110,15 @@ export function useScheduleEdit({ appointment: a, reload }: Args) {
         actionLabel: '되돌리기',
         duration: UNDO_MS,
         onAction: () =>
-          void runOther(async () => {
-            await updateAppointment(a.id, undo, scope, { confirmed: true }); // 되돌리기는 늦춤이어도 묻지 않음
-            toast('되돌렸어요');
-            await reload();
-          }, '되돌리지 못했어요'),
+          void runOther(
+            () =>
+              recovering(async () => {
+                await updateAppointment(a.id, undo, scope, { confirmed: true, withoutVersion: true }); // 되돌리기는 늦춤이어도 묻지 않음. 수정 응답에 새 판이 없어 판 없이 (자기 저장과 409가 나지 않게)
+                toast('되돌렸어요');
+                await reload();
+              }),
+            '되돌리지 못했어요',
+          ),
       });
     } else {
       toast('일정을 고쳤어요');
@@ -127,7 +144,7 @@ export function useScheduleEdit({ appointment: a, reload }: Args) {
   function saveWith(scope: EditScope) {
     const patch = toPatch(initial, value);
     const undo = toPatch(value, initial);
-    return run(() => submit(patch, undo, scope, false), '저장하지 못했어요');
+    return run(() => recovering(() => submit(patch, undo, scope, false)), '저장하지 못했어요');
   }
 
   function pickSaveScope(scope: EditScope) {
@@ -137,7 +154,7 @@ export function useScheduleEdit({ appointment: a, reload }: Args) {
 
   function confirmMove() {
     if (!move) return;
-    void run(() => submit(move.patch, move.undo, move.scope, true), '저장하지 못했어요');
+    void run(() => recovering(() => submit(move.patch, move.undo, move.scope, true)), '저장하지 못했어요');
   }
 
   function cancelMove() {

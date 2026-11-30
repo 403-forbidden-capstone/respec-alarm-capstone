@@ -184,6 +184,7 @@ export type EditScope = 'this' | 'following';
 export type UpdateResult = { changes: AlarmChange[]; needsConfirm: boolean };
 export type UpdateOptions = {
   confirmed?: boolean; // 확인 시트에서 "바꾸기"를 눌렀거나, 되돌리기처럼 확인 없이 바로 저장할 때
+  withoutVersion?: boolean; // 실서버: 읽어 둔 약속 판(expected_updated_at)을 보내지 않음 — 저장 직후 되돌리기 (수정 응답에 새 판이 없어 자기 저장과 409가 나지 않게)
 };
 
 // 값을 바꿔 보았을 때의 알람 (H03 저장 전 미리 보기) — 실데이터는 alarm-suggest

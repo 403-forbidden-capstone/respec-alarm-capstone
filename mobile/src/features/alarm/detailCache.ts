@@ -3,8 +3,19 @@
 import type { AppointmentDetail } from './types';
 
 const cache = new Map<string, AppointmentDetail>();
+// 같은 때 읽은 약속 행의 updated_at(DB가 준 글자 그대로) — 일정 고치기 요청의 expected_updated_at(서버 409 보호). 상세와 같이 지워짐:
+//   수정 응답에는 새 updated_at이 없어, 저장이 끝난 뒤에는 화면을 다시 읽어야 새 판을 앎 (그전에 옛 판으로 또 보내면 자기 저장과 부딪힘)
+const versions = new Map<string, string>();
 
 export const rememberDetail = (detail: AppointmentDetail) => void cache.set(detail.id, detail);
 export const recallDetail = (id: string) => cache.get(id);
-export const forgetDetail = (id: string) => void cache.delete(id);
-export const forgetAllDetails = () => cache.clear();
+export const rememberVersion = (id: string, updatedAt: string) => void versions.set(id, updatedAt);
+export const recallVersion = (id: string) => versions.get(id);
+export const forgetDetail = (id: string) => {
+  cache.delete(id);
+  versions.delete(id);
+};
+export const forgetAllDetails = () => {
+  cache.clear();
+  versions.clear();
+};

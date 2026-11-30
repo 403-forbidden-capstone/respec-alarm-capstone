@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { EdgeError } from '@/lib/edge';
 import { UserError } from '@/lib/errors';
 
-import { rememberDetail, recallDetail } from '../detailCache';
+import { rememberDetail, recallDetail, rememberVersion } from '../detailCache';
 import * as real from '../realEdit';
 import type { AppointmentDetail } from '../types';
 
@@ -231,10 +231,97 @@ describe('오류 문구 (editError)', () => {
     expect(await messageOf(edgeError('UNPROCESSABLE', { reason: 'SOMETHING_NEW' }))).toBe('이 내용으로는 저장할 수 없어요');
   });
 
-  it('그 밖(네트워크 · 서버 오류)은 일반 문구 그대로, 폰은 안 건드림', async () => {
+  it('그 밖(네트워크 · 서버 오류)은 일반 문구 그대로, 알람 꾸러미는 안 건 채 서버 값으로 맞추기만 (결과를 몰라서)', async () => {
     expect(await messageOf(edgeError('NETWORK'))).toBe('인터넷 연결을 확인해 주세요');
     expect(await messageOf(edgeError('INTERNAL'))).toBe('서버에 문제가 생겼어요. 잠시 뒤에 다시 해 주세요');
     expect(mockApplyCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe('판 보내기 (expected_updated_at)', () => {
+  const updateOk = { ...common, saved: true, needs_confirm: false, changes: [], alarms: [], deleted_appointment_ids: [] };
+  const VERSION = '2026-11-30T03:00:00.123456+00:00';
+
+  it('H03을 읽을 때 기억한 약속 updated_at을 DB가 준 글자 그대로 실어 보냄', async () => {
+    rememberVersion(ID, VERSION);
+    mockCallEdge.mockResolvedValueOnce(updateOk);
+    await real.updateAppointment(ID, { title: 'a' }, 'this');
+    expect(mockCallEdge.mock.calls[0][1]).toMatchObject({ action: 'UPDATE', expected_updated_at: VERSION });
+  });
+
+  it('확인 시트 뒤 두 번째 호출(confirmed)도 같은 판', async () => {
+    rememberVersion(ID, VERSION);
+    mockCallEdge.mockResolvedValueOnce({ ...updateOk, saved: false, needs_confirm: true });
+    await real.updateAppointment(ID, { title: 'a' }, 'this');
+    mockCallEdge.mockResolvedValueOnce(updateOk);
+    await real.updateAppointment(ID, { title: 'a' }, 'this', { confirmed: true });
+    expect(mockCallEdge.mock.calls[1][1]).toMatchObject({ confirmed: true, expected_updated_at: VERSION });
+  });
+
+  it('기억한 판이 없거나 withoutVersion(저장 직후 되돌리기)이면 칸 없음', async () => {
+    mockCallEdge.mockResolvedValue(updateOk);
+    await real.updateAppointment(ID, { title: 'a' }, 'this');
+    expect(mockCallEdge.mock.calls[0][1]).not.toHaveProperty('expected_updated_at');
+    rememberVersion(ID, VERSION);
+    await real.updateAppointment(ID, { title: 'a' }, 'this', { confirmed: true, withoutVersion: true });
+    expect(mockCallEdge.mock.calls[1][1]).not.toHaveProperty('expected_updated_at');
+  });
+
+  it('저장이 끝나면 판을 비움 (새 판은 다시 읽어야 알 수 있음 — 옛 판으로 두 번 보내 자기 저장과 부딪히지 않게)', async () => {
+    rememberVersion(ID, VERSION);
+    mockCallEdge.mockResolvedValue(updateOk);
+    await real.updateAppointment(ID, { title: 'a' }, 'this');
+    await real.updateAppointment(ID, { title: 'b' }, 'this');
+    expect(mockCallEdge.mock.calls[1][1]).not.toHaveProperty('expected_updated_at');
+  });
+
+  it('삭제 · 되돌리기 · 나가기는 계약에 판 칸이 없어 안 보냄', async () => {
+    rememberVersion(ID, VERSION);
+    mockCallEdge.mockResolvedValue({ ...common, deleted: true, restored: true, left: true });
+    await real.deleteAppointment(ID, 'this');
+    await real.restoreAppointment(ID);
+    await real.leaveSharedAppointment(ID);
+    for (const call of mockCallEdge.mock.calls) expect(call[1]).not.toHaveProperty('expected_updated_at');
+  });
+});
+
+describe('결과를 모르는 실패 뒤 맞추기', () => {
+  it.each(['TIMEOUT', 'NETWORK', 'INTERNAL', 'CONFLICT'] as const)('%s로 끝나면 서버가 저장했을 수 있어 syncNow를 부르고, 알람 꾸러미는 안 건드림', async (code) => {
+    mockCallEdge.mockRejectedValueOnce(edgeError(code));
+    await expect(real.updateAppointment(ID, { title: 'a' }, 'this')).rejects.toBeInstanceOf(UserError);
+    await flush();
+    expect(mockSyncNow).toHaveBeenCalledTimes(1);
+    expect(mockApplyCommit).not.toHaveBeenCalled();
+  });
+
+  it('H03에 기억해 둔 옛 값(상세 · 판)도 비움', async () => {
+    rememberDetail({ id: ID } as AppointmentDetail);
+    mockCallEdge.mockRejectedValueOnce(edgeError('TIMEOUT'));
+    await real.updateAppointment(ID, { title: 'a' }, 'this').catch(() => {});
+    expect(recallDetail(ID)).toBeUndefined();
+  });
+
+  it('삭제 · 되돌리기 · 나가기도 같음', async () => {
+    mockCallEdge.mockRejectedValue(edgeError('TIMEOUT'));
+    await real.deleteAppointment(ID, 'this').catch(() => {});
+    await real.restoreAppointment(ID).catch(() => {});
+    await real.leaveSharedAppointment(ID).catch(() => {});
+    await flush();
+    expect(mockSyncNow).toHaveBeenCalledTimes(3);
+  });
+
+  it('맞추기가 실패해도 원래 오류를 그대로 던짐', async () => {
+    mockSyncNow.mockRejectedValue(new Error('x'));
+    mockCallEdge.mockRejectedValueOnce(edgeError('NETWORK'));
+    await expect(real.updateAppointment(ID, { title: 'a' }, 'this')).rejects.toThrow('인터넷 연결을 확인해 주세요');
+  });
+
+  it('입력 오류 · 없음 · 권한 같은 확실한 거절은 맞추지 않음', async () => {
+    for (const code of ['VALIDATION_FAILED', 'NOT_FOUND', 'FORBIDDEN', 'UNPROCESSABLE'] as const) {
+      mockCallEdge.mockRejectedValueOnce(edgeError(code));
+      await real.updateAppointment(ID, { title: 'a' }, 'this').catch(() => {});
+    }
+    await flush();
     expect(mockSyncNow).not.toHaveBeenCalled();
   });
 });

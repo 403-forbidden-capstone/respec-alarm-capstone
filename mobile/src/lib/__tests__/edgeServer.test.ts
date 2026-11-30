@@ -181,6 +181,36 @@ describe('서버 오류 → 앱 오류 코드 (Edge와 같은 모양 그대로 �
     await expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ code: 'NETWORK' });
   });
 
+  describe('NETWORK 문구 — 우리 서버만 안 닿는 경우', () => {
+    const SUPABASE = 'https://supabase.example.test';
+    const originalSupabase = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    afterEach(() => {
+      if (originalSupabase === undefined) delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+      else process.env.EXPO_PUBLIC_SUPABASE_URL = originalSupabase;
+    });
+
+    it('폰은 인터넷이 되는데(Supabase 응답) 우리 서버만 못 닿으면 서버 문구', async () => {
+      process.env.EXPO_PUBLIC_SUPABASE_URL = SUPABASE;
+      mockFetch.mockImplementation(async (url) => {
+        if (url.startsWith(SUPABASE)) return reply(200);
+        throw new TypeError('Network request failed');
+      });
+      await expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ code: 'NETWORK', message: '서버 연결이 잠시 안 돼요. 잠시 뒤 다시 해 주세요' });
+    });
+
+    it('Supabase도 못 닿으면 폰이 오프라인 - 기존 문구', async () => {
+      process.env.EXPO_PUBLIC_SUPABASE_URL = SUPABASE;
+      mockFetch.mockRejectedValue(new TypeError('Network request failed'));
+      await expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ code: 'NETWORK', message: EDGE_MESSAGES.NETWORK });
+    });
+
+    it('Supabase 주소를 모르면 구분할 수 없어 기존 문구', async () => {
+      delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+      mockFetch.mockRejectedValue(new TypeError('Network request failed'));
+      await expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ message: EDGE_MESSAGES.NETWORK });
+    });
+  });
+
   it('쓰기 함수는 시간 제한(기본 20초)이 지나면 TIMEOUT', async () => {
     neverResponds();
     const result = expect(callEdge('alarm-commit', {})).rejects.toMatchObject({ code: 'TIMEOUT' });
