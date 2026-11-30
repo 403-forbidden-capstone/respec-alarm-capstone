@@ -61,11 +61,11 @@ describe('wakeStateOf — 기상까지만, 화면 3단계 (D59 · 친구 7장)',
       dot: 'ok',
       woke: true,
     });
-    expect(wakeStateOf(wakeRow({ wake_status: 'RINGING' }), true)).toMatchObject({ stage: 'RANG', text: '알람 울리는 중', dot: 'zz', woke: false });
+    expect(wakeStateOf(wakeRow({ wake_status: 'RINGING' }), true)).toMatchObject({ stage: 'RANG', text: '알람 울리는 중', dot: 'rang', woke: false });
     for (const wake_status of ['DISMISSED', 'MISSED']) {
-      expect(wakeStateOf(wakeRow({ wake_status }), true)).toMatchObject({ stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'zz', woke: false });
+      expect(wakeStateOf(wakeRow({ wake_status }), true)).toMatchObject({ stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'rang', woke: false });
     }
-    expect(wakeStateOf(wakeRow({ wake_status: 'SCHEDULED' }), true)).toMatchObject({ stage: 'SCHEDULED', text: '취침 중 · 오전 7:30 알람', dot: 'zz', woke: false });
+    expect(wakeStateOf(wakeRow({ wake_status: 'SCHEDULED' }), true)).toMatchObject({ stage: 'SCHEDULED', text: '취침 중 · 오전 7:30 알람', dot: 'sleep', woke: false });
     expect(wakeStateOf(wakeRow({ wake_status: 'NO_ALARM', wake_alarm_at: null }), true)).toMatchObject({ stage: 'NO_ALARM', text: '알람 없음', dot: null });
   });
 

@@ -14,7 +14,7 @@
   padding-bottom:env(safe-area-inset-bottom,0px);
   --stage:#e6e9e4; --panel:#f8f9f6; --pline:#d3d9d1; --pink:#1c2a24; --pmuted:#5f6b64; --deck:#1f4a3d; --deck-soft:#dce8e1;
   --a-bg:#f6f6f4; --a-card:#ffffff; --a-line:#e6e6e2; --a-ink:#151515; --a-sub:#6b6b67; --a-faint:#a5a5a0; --a-chip:#efefec;
-  --ok:#55b477; --mid:#7b99e8; --zz:#d3a630; --warn:#c8553d;
+  --ok:#55b477; --mid:#7b99e8; --zz:#d3a630; --sleep:#a5a5a0; --move:#8a62d9; --warn:#c8553d;
   --font:Pretendard,"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
 }
 @media (prefers-color-scheme: dark){
@@ -158,7 +158,9 @@ div.srow .sb{background:var(--a-line)}
 .dot{position:absolute; top:0; right:-1px; width:10px; height:10px; border-radius:50%; border:2px solid #fff; font-style:normal}
 .dot.ok{background:var(--ok)}
 .dot.mid{background:var(--mid)}
-.dot.zz{background:none; border:0; width:auto; height:auto; color:var(--zz); font-size:11px; font-weight:700; top:-6px; right:-2px; line-height:1}
+.dot.move{background:var(--move)}
+.dot.zz,.dot.sleep{background:none; border:0; width:auto; height:auto; color:var(--zz); font-size:11px; font-weight:700; top:-6px; right:-2px; line-height:1}
+.dot.sleep{color:var(--sleep)}
 .person{display:flex; align-items:center; gap:12px; width:100%; border:0; background:none; text-align:left; padding:12px 0; cursor:pointer}
 div.person{cursor:default}
 .person + .person{border-top:1px solid var(--a-line)}
@@ -615,28 +617,28 @@ const recvFinal=pid=>orRows(S.received[pid]||[]);
 function memberState(pid){
   if(pid==='me')return myState();
   const tl=TL[pid];
-  if(S.now<0)return {text:'내일 알람 '+hm(tl[0][0]).s,dot:'zz',woke:false};
+  if(S.now<0)return {text:'내일 알람 '+hm(tl[0][0]).s,dot:'sleep',woke:false};
   let last=null;for(const e of tl)if(e[0]<=S.now)last=e;
-  if(!last)return {text:'취침 중 · 알람 '+hm(tl[0][0]).s,dot:'zz',woke:false};
+  if(!last)return {text:'취침 중 · 알람 '+hm(tl[0][0]).s,dot:'sleep',woke:false};
   const t=fmt(last[0]);
   switch(last[1]){
     case '알람 울림':return {text:'알람 울리는 중',dot:'zz',woke:false};
     case '알람 해제':return {text:'알람 해제 · 기상 확인 전',dot:'zz',woke:false};
     case '기상 확인':return {text:'기상 완료 · '+t,dot:'ok',woke:true};
     case '준비 시작':return {text:'준비 시작 · '+t,dot:'mid',woke:true};
-    case '출발':return {text:'출발 · '+t,dot:'mid',woke:true};
+    case '출발':return {text:'출발 · '+t,dot:'move',woke:true};
     default:return {text:'도착 · '+t,dot:'ok',woke:true};
   }
 }
 function myState(){
   const m=S.me, w=hm(alarmsOf(byId('a1'))[0].t).s;
-  if(S.now<0)return {text:'내일 알람 '+w,dot:'zz',woke:false};
+  if(S.now<0)return {text:'내일 알람 '+w,dot:'sleep',woke:false};
   if(m.arriveAt!=null)return {text:'도착 · '+fmt(m.arriveAt),dot:'ok',woke:true};
-  if(m.departAt!=null)return {text:'출발 · '+fmt(m.departAt),dot:'mid',woke:true};
+  if(m.departAt!=null)return {text:'출발 · '+fmt(m.departAt),dot:'move',woke:true};
   if(m.wakeAt!=null)return {text:'기상 완료 · '+fmt(m.wakeAt),dot:'ok',woke:true};
   if(S.ring&&S.ring.type==='WAKE')return {text:'알람 울리는 중',dot:'zz',woke:false};
   if(S.wake.phase==='observing'||S.wake.phase==='prompt')return {text:'알람 해제 · 기상 확인 중',dot:'zz',woke:false};
-  return {text:'취침 중 · 알람 '+w,dot:'zz',woke:false};
+  return {text:'취침 중 · 알람 '+w,dot:'sleep',woke:false};
 }
 const wokeCount=gid=>S.groups[gid].members.filter(p=>(p==='me'||TL[p])&&memberState(p).woke).length;
 /* ---------- 공통 조각 ---------- */
@@ -646,7 +648,7 @@ const top=(l,r)=>`<div class="top">${l}${r||'<span></span>'}</div>`;
 function sw(on,act,data,label){const d=Object.entries(data||{}).map(([k,v])=>` data-${k}="${esc(v)}"`).join('');return `<button class="sw${on?' on':''}" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="${act}"${d}></button>`;}
 function segHtml(key,opts,val){return `<div class="seg" role="tablist">${opts.map(([v,l])=>`<button role="tab" aria-selected="${v===val}" class="${v===val?'on':''}" data-act="seg" data-k="${key}" data-v="${v}">${l}</button>`).join('')}</div>`;}
 function kv(k,v,sub){return `<div class="kv"><span class="k">${k}</span><span class="v">${v}${sub?`<small>${sub}</small>`:''}</span></div>`;}
-function avatar(pid,sm){const p=P[pid];const st=(pid==='me'||TL[pid])?memberState(pid):null;const dot=st?`<i class="dot ${st.dot}">${st.dot==='zz'?'z':''}</i>`:'';return `<span class="avatar${sm?' sm':''}">${p?p.ini:'?'}${dot}</span>`;}
+function avatar(pid,sm){const p=P[pid];const st=(pid==='me'||TL[pid])?memberState(pid):null;const dot=st?`<i class="dot ${st.dot}">${st.dot==='zz'||st.dot==='sleep'?'z':''}</i>`:'';return `<span class="avatar${sm?' sm':''}">${p?p.ini:'?'}${dot}</span>`;}
 function alarmCard(a){
   const L=alarmsOf(a).filter(x=>x.type!=='ARRIVE'), f=L[0], x=hm(f.t), on=isOn(a.id);
   return `<div class="card acard${on?'':' off'}"><div class="acard-h"><span class="small">${dShort(a.day)}${a.group?' · 캡스톤팀 공유':''}</span>${sw(on,'toggleAppt',{id:a.id},a.title+' 알람')}</div>
