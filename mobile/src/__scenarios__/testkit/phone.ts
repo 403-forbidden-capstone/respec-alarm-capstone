@@ -432,6 +432,7 @@ export class Phone {
     ringNow: async (json: string) => {
       const p = JSON.parse(json) as Payload & { plan?: { heading?: string } };
       this.nativeLog.push(`ringNow:${p.alarmId}:${p.intensity}:${p.plan?.heading ?? ''}`);
+      this.nativeLog.push(`ringAt:${p.alarmId}:${p.atMillis}`); // 알람 화면의 큰 시각
     },
     canScheduleExactAlarms: async () => this.exactAlarms,
     canUseFullScreenIntent: async () => true,

@@ -645,7 +645,7 @@ describe('S14 친구 깨우기 = 조용한 푸시로 기상 알람이 울림', (
       asleep('08:55');
       await silentPing();
     })
-    .expect({ nativeLog: [`ringNow:${WAKE}:STRONG:수연님이 깨워요`], tray: [] });
+    .expect({ nativeLog: [`ringNow:${WAKE}:STRONG:수연님이 깨워요`], tray: [], check: () => expect(phone.nativeLog).toContain(`ringAt:${WAKE}:${clock.ms('08:55')}`) });
 
   scenario('S14 깨우기 알람')
     .variant('출발까지 한참(07:40, 100분)이면 알람 자체 강도(보통)보다 약해지지 않음 — 보통')

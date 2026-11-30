@@ -101,7 +101,7 @@ describe('overrideForFriendWake — 한 줄 · 강도 덮어쓰기', () => {
 
   it('alarmId · 시각 · 제목 · 음성 문장은 그대로, notice만 "○○님이 깨워요" (이름 없으면 친구)', () => {
     const out = overrideForFriendWake(base, { senderName: '수연', departMs: minutes(120), nowMs: NOW });
-    expect(out).toMatchObject({ alarmId: WAKE, type: 'WAKE', atMillis: base.atMillis, title: '팀 회의', voiceText: '좋은 아침이에요', notice: '수연님이 깨워요' });
+    expect(out).toMatchObject({ alarmId: WAKE, type: 'WAKE', atMillis: NOW, title: '팀 회의', voiceText: '좋은 아침이에요', notice: '수연님이 깨워요' });
     expect(friendWakeNotice(undefined)).toBe('친구님이 깨워요');
     expect(friendWakeNotice('  ')).toBe('친구님이 깨워요');
   });
@@ -163,7 +163,7 @@ describe('ringFriendWake — 울림 · 알림 대신 분기', () => {
     feed([wakeRow()], departRows(25)); // 출발까지 25분 → 강
     await ringFriendWake(ping(), NOW);
     expect(mockRingNow).toHaveBeenCalledTimes(1);
-    expect(mockRingNow.mock.calls[0][0]).toMatchObject({ alarmId: WAKE, type: 'WAKE', notice: '수연님이 깨워요', intensity: 'STRONG', voiceTone: 'DIRECT', soundKey: 'theme_urgent', vibration: 'STRONG_CONTINUOUS' });
+    expect(mockRingNow.mock.calls[0][0]).toMatchObject({ alarmId: WAKE, type: 'WAKE', atMillis: NOW, notice: '수연님이 깨워요', intensity: 'STRONG', voiceTone: 'DIRECT', soundKey: 'theme_urgent', vibration: 'STRONG_CONTINUOUS' });
     expect(mockSchedule).not.toHaveBeenCalled();
   });
 

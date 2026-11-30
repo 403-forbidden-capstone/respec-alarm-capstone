@@ -37,12 +37,12 @@ export function isFriendWakePush(data: unknown): data is Record<string, unknown>
 const textOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 export const friendWakeNotice = (senderName: unknown): string => `${textOf(senderName) ?? FRIEND}님이 깨워요`;
 
-// 기상 알람 꾸러미를 친구 깨우기 모양으로 덮음 — alarmId · 시각 · 약속 글자 · 미루기 한도는 그대로, 한 줄(notice)과 강도 네 축만 바뀜. 순수 함수
+// 기상 알람 꾸러미를 친구 깨우기 모양으로 덮음 — alarmId · 약속 글자 · 미루기 한도는 그대로, 알람 화면의 큰 시각(atMillis)은 울린 지금 시각, 한 줄(notice)과 강도 네 축이 바뀜. 순수 함수
 //   departMs = 출발 시각(ms, 모르면 null) — 강도 규칙은 _shared/calc/friend-wake.ts
 export function overrideForFriendWake(base: RingPackage, args: { senderName?: unknown; departMs: number | null; nowMs: number }): RingPackage {
   const level = friendWakeLevel({ departMs: args.departMs, nowMs: args.nowMs, ownLevel: levelOfIntensity(base.intensity) });
   const fields = friendWakeFields(level);
-  return { ...base, notice: friendWakeNotice(args.senderName), intensity: fields.intensity, voiceTone: fields.voiceTone, soundKey: fields.soundKey, vibration: fields.vibration };
+  return { ...base, atMillis: args.nowMs, notice: friendWakeNotice(args.senderName), intensity: fields.intensity, voiceTone: fields.voiceTone, soundKey: fields.soundKey, vibration: fields.vibration };
 }
 
 // lib/alarmSync fetchServerRows와 같은 칸
