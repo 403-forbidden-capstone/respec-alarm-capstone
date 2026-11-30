@@ -1,3 +1,10 @@
-catboost>=1.2,<2
-fastapi>=0.115,<1
-uvicorn>=0.30,<1
+# 실행에 꼭 필요한 것만, 운영에서 확인한 판으로 고정 (11/25 게시 이미지 sha-7f7103f와 같은 판).
+# catboost는 여기 없음 — requirements-catboost.txt를 --no-deps로 따로 설치 (그림 · 표 라이브러리를 안 끌고 오게).
+# 판을 올리면 compare_images.py로 같은 답인지 다시 확인.
+numpy==2.4.6
+# pandas는 catboost의 컴파일된 모듈이 켜질 때 바로 불러옴 — 빼면 import가 실패 (빌드의 import 확인이 잡음)
+pandas==3.1.1
+scipy==1.17.1
+six==1.17.0
+fastapi==0.165.0
+uvicorn==0.54.0

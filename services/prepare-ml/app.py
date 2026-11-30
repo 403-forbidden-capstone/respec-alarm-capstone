@@ -1,6 +1,7 @@
 """Re:Spec CatBoost prediction service: only C1 and W4."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import math
 import os
@@ -11,7 +12,12 @@ from catboost import CatBoostRegressor
 from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from survey_v2_model import InvalidSurveyRequest, OriginalSurveyV2, MODEL_NAME as SURVEY_V2_NAME
+from survey_v2_model import (
+    InvalidSurveyRequest,
+    OriginalSurveyV2,
+    ORIGINAL_SHA256 as SURVEY_V2_SHA256,
+    MODEL_NAME as SURVEY_V2_NAME,
+)
 
 MODEL_FILES = {
     "c1_mae": "c1_mae.cbm",
@@ -26,6 +32,20 @@ SURVEY_V2_PATH = Path(os.environ.get("SURVEY_V2_MODEL_PATH", str(MODEL_DIR / "pr
 API_TOKEN = os.environ.get("CATBOOST_API_TOKEN", "")
 if not API_TOKEN:
     raise RuntimeError("CATBOOST_API_TOKEN must be set")
+HASH_CHARS = 8  # 판 이름에 붙이는 .cbm SHA-256 앞 자리 수
+# 켤 때 한 번 예측해 보는 값 (첫 요청이 느리지 않게 데우고, 읽기는 되는데 예측이 안 되는 파일도 여기서 걸림)
+WARMUP_FEATURES = {
+    "weekday_code": "1",
+    "평토일구분코드": "1",
+    "휴일종류코드": "__MISSING__",
+    "previous_day_target_minutes": 60,
+    "연령코드": "2",
+}
+
+
+def version_name(path: Path, sha256: str) -> str:
+    """판 이름 = 모델 폴더 이름 + .cbm 해시 앞 자리 (예: v4_age_only@e8def4a0) — 어떤 판이 답했는지 부른 쪽이 남김"""
+    return f"{path.parent.name}@{sha256[:HASH_CHARS]}"
 
 
 class StoredModel:
@@ -41,11 +61,17 @@ class StoredModel:
         expected_numeric = {3} if key == "w4_mae" else set()
         if (set(range(len(self.names))) - self.categorical) != expected_numeric:
             raise ValueError(f"Unexpected feature types for {key}")
+        self.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.version = version_name(path, self.sha256)
+
+    def warm_up(self) -> None:
+        self.predict({name: WARMUP_FEATURES[name] for name in self.names})
 
     def describe(self) -> dict[str, Any]:
         return {
             "key": self.key,
             "file": self.path.name,
+            "version": self.version,
             "features": [
                 {"name": name, "type": "categorical" if i in self.categorical else "numeric"}
                 for i, name in enumerate(self.names)
@@ -88,7 +114,9 @@ for key, filename in MODEL_FILES.items():
     path = MODEL_DIR / filename
     if path.is_file():
         try:
-            MODELS[key] = StoredModel(key, path)
+            model = StoredModel(key, path)
+            model.warm_up()
+            MODELS[key] = model
         except Exception as error:
             LOAD_ERRORS[key] = f"{type(error).__name__}: {error}"
 
@@ -104,10 +132,15 @@ class PredictRequest(BaseModel):
 # The survey model is optional. An absent survey artifact NEVER prevents the
 # existing C1/W4 container from starting or becoming healthy.
 SURVEY_V2: OriginalSurveyV2 | None = None
+SURVEY_V2_VERSION: str | None = None
 SURVEY_V2_LOAD_ERROR: str | None = None
 if SURVEY_V2_PATH.is_file():
     try:
-        SURVEY_V2 = OriginalSurveyV2(SURVEY_V2_PATH)
+        survey = OriginalSurveyV2(SURVEY_V2_PATH)
+        # 데우기: 모델만 한 번 — 응답 범위 검사는 요청마다 하는 것이라 여기서는 안 거침
+        survey.model.predict([["1", "1", "__MISSING__", "2", 60.0]])
+        SURVEY_V2 = survey
+        SURVEY_V2_VERSION = version_name(SURVEY_V2_PATH, SURVEY_V2_SHA256)  # 읽을 때 이 해시인지 확인함
     except Exception as error:
         SURVEY_V2_LOAD_ERROR = f"{type(error).__name__}: {error}"
 
@@ -124,7 +157,20 @@ def health(response: Response) -> dict[str, Any]:
     ready = len(MODELS) == 2 and not LOAD_ERRORS
     if not ready:
         response.status_code = 503
-    return {"ok": ready, "loaded_models": list(MODELS) + ([SURVEY_V2_NAME] if SURVEY_V2 else [])}
+    versions = {key: model.version for key, model in MODELS.items()}
+    if SURVEY_V2 and SURVEY_V2_VERSION:
+        versions[SURVEY_V2_NAME] = SURVEY_V2_VERSION
+    return {
+        "ok": ready,
+        "loaded_models": list(MODELS) + ([SURVEY_V2_NAME] if SURVEY_V2 else []),
+        # 판 하나를 한 줄로: 폴더 이름 + C1 · W4 해시 앞자리 (api의 /ops/summary 예측 상태에 이 값이 보임). 준비가 안 됐으면 null
+        "version": (
+            f"{MODEL_DIR.name}@" + "+".join(MODELS[key].sha256[:HASH_CHARS] for key in MODEL_FILES)
+            if ready
+            else None
+        ),
+        "versions": versions,
+    }
 
 
 @app.get("/models")
@@ -146,7 +192,7 @@ def predict(body: PredictRequest, x_api_key: str | None = Header(default=None)) 
         if SURVEY_V2 is None:
             raise HTTPException(503, detail="Survey v2 model not loaded")
         try:
-            return SURVEY_V2.predict(body.model_dump())
+            return {**SURVEY_V2.predict(body.model_dump()), "version": SURVEY_V2_VERSION}
         except InvalidSurveyRequest as error:
             raise HTTPException(422, detail=str(error)) from error
     if body.model not in MODELS:
@@ -160,4 +206,5 @@ def predict(body: PredictRequest, x_api_key: str | None = Header(default=None)) 
         "minutes": minutes,
         "clipped": minutes != rounded,
         "prediction_type": "point",
+        "version": MODELS[body.model].version,
     }
