@@ -155,14 +155,24 @@ async function notifyOne(service: Db, senderId: string, req: NotifyRequest, opti
     if (reserved.ping.status !== 'OK') return { sent: 0, failed: 0, ping: reserved.ping };
   }
 
-  const copy = composeCopy(req.kind, {
-    senderName: profiles.find((p) => p.user_id === senderId)?.nickname,
-    ...(proposal ? { previousAt: proposal.from_at, newAt: proposal.to_at, alarmType: proposal.alarm_type, now: options.now } : {}),
-    timeZone: targetProfile.timezone,
-  });
+  const senderName = profiles.find((p) => p.user_id === senderId)?.nickname;
   const path = PATHS[req.kind]; // 깨우기를 누르면 받는 사람의 기상 확인(H08, 8-02) — 보낸 사람이 본 그룹 화면(G03)이 아님
-  const data = { kind: req.kind, recipientUserId: target, path, ...(proposal ? { alarmId: proposal.alarm_id, proposalId: proposal.proposal_id } : {}) };
-  const messages: OutgoingMessage[] = rows.map((r) => ({ to: r.token, ...copy, channelId: CHANNEL_IDS[req.kind], data }));
+  let messages: OutgoingMessage[];
+  if (wake) {
+    // 깨우기는 보이는 알림이 아니라 조용한 데이터 푸시 — 받은 폰이 앱을 백그라운드로 깨워 그 사람의 오늘 기상 알람을 지금 울림 (앱이 꺼져 있으면 보이는 알림은 앱 코드가 안 돌아 자는 사람이 못 들음).
+    //   알람을 못 울리는 폰은 앱이 같은 문구("깨우기" / "○○님이 깨워요")의 로컬 알림으로 대신함. 우선순위 · 모양은 sendGroupPush의 조용한 항목과 같음
+    const name = typeof senderName === 'string' && senderName.trim() ? senderName.trim() : undefined;
+    const wakeData = { kind: req.kind, silent: true, recipientUserId: target, path, ...(req.groupId ? { groupId: req.groupId } : {}), ...(name ? { senderName: name } : {}) };
+    messages = rows.map((r) => ({ to: r.token, title: '', body: '', silent: true, data: wakeData }));
+  } else {
+    const copy = composeCopy(req.kind, {
+      senderName,
+      ...(proposal ? { previousAt: proposal.from_at, newAt: proposal.to_at, alarmType: proposal.alarm_type, now: options.now } : {}),
+      timeZone: targetProfile.timezone,
+    });
+    const data = { kind: req.kind, recipientUserId: target, path, ...(proposal ? { alarmId: proposal.alarm_id, proposalId: proposal.proposal_id } : {}) };
+    messages = rows.map((r) => ({ to: r.token, ...copy, channelId: CHANNEL_IDS[req.kind], data }));
+  }
   const delivered = await deliver(service, req.kind, messages, new Map(rows.map((r) => [r.token, target])), options);
   if (!reserved) return delivered;
   if (delivered.sent === 0) {

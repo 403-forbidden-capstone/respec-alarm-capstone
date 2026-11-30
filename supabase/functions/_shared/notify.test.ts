@@ -152,7 +152,7 @@ test('11-11: 권한이 없으면 403 — 토큰도 Expo도 건드리지 않음',
   assert.ok(!db.calls.includes('select push_tokens'));
 });
 
-test('깨우기(WAKE_PING)는 plan_wake_ping이 FORBIDDEN이면 403, 허용되면 보낸 사람 이름이 든 고정 문구 + 응답에 ping 상태 + 누르면 받는 사람의 기상 확인 /wake (11-05 · 11-28 · 8-02)', async () => {
+test('깨우기(WAKE_PING)는 plan_wake_ping이 FORBIDDEN이면 403, 허용되면 문구 없는 조용한 데이터 푸시(보낸 사람 이름은 data) + 응답에 ping 상태 + 누르면 받는 사람의 기상 확인 /wake (11-05 · 11-28 · 8-02)', async () => {
   const { db, service, pushes, fetchImpl } = setup([]);
   await assert.rejects(
     () => runNotify(service, OTHER, request({ kind: 'WAKE_PING' }), { fetchImpl: fetchImpl(okAll), sleep: noSleep }),
@@ -165,8 +165,22 @@ test('깨우기(WAKE_PING)는 plan_wake_ping이 FORBIDDEN이면 403, 허용되�
   const result = await runNotify(open.service, SENDER, request({ kind: 'WAKE_PING' }), { fetchImpl: open.fetchImpl(okAll), sleep: noSleep });
   assert.deepEqual(result, { sent: 2, failed: 0, ping: { status: 'OK', count: 1, limit: 3, next_at: '2026-11-10T07:10:00Z' } }); // send_id · group_id 같은 서버 안쪽 값은 앱에 안 줌
   const path = '/wake'; // 받는 사람이 누르면 자기 기상 확인(H08, 8-02) — 보낸 사람 쪽 그룹 화면(G03)이 아님
-  assert.deepEqual(open.pushes.map((p) => [p.title, p.body, p.channelId, p.data.path]), [['깨우기', '수연님이 깨워요', 'friend_v1', path], ['깨우기', '수연님이 깨워요', 'friend_v1', path]]);
-  assert.ok(open.pushes.every((p) => p.data.kind === 'WAKE_PING' && p.data.recipientUserId === TARGET));
+  // 보이는 알림이 아니라 조용한 데이터 푸시 — 받은 폰이 앱을 깨워 기상 알람을 울림(G2 약속 변경과 같은 모양: 문구 · 채널 없음, 우선순위 high, _contentAvailable)
+  const wire = open.pushes as unknown as { to: string; title?: string; body?: string; channelId?: string; priority?: string; _contentAvailable?: boolean; data: Record<string, unknown> }[];
+  assert.equal(wire.length, 2);
+  assert.ok(wire.every((p) => p.title === undefined && p.body === undefined && p.channelId === undefined && p.priority === 'high' && p._contentAvailable === true));
+  const expected = { kind: 'WAKE_PING', silent: true, recipientUserId: TARGET, path, senderName: '수연' }; // 그룹 id를 안 주면 data에도 없음
+  assert.ok(wire.every((p) => JSON.stringify(p.data) === JSON.stringify(expected)));
+});
+
+test('깨우기 푸시 data: 그룹 id를 주면 groupId가 실림, 보낸 사람 닉네임이 비면 senderName을 빼 앱이 "친구"로 씀', async () => {
+  const withGroup = setup([]);
+  await runNotify(withGroup.service, SENDER, request({ kind: 'WAKE_PING', groupId: GROUP }), { fetchImpl: withGroup.fetchImpl(okAll), sleep: noSleep });
+  assert.ok((withGroup.pushes as unknown as { data: Record<string, unknown> }[]).every((p) => p.data.groupId === GROUP && p.data.silent === true));
+  const noName = setup([]);
+  noName.db.tables.profiles = noName.db.rows('profiles').map((p) => (p.user_id === SENDER ? { ...p, nickname: '  ' } : p));
+  await runNotify(noName.service, SENDER, request({ kind: 'WAKE_PING' }), { fetchImpl: noName.fetchImpl(okAll), sleep: noSleep });
+  assert.ok((noName.pushes as unknown as { data: Record<string, unknown> }[]).every((p) => !('senderName' in p.data) && p.data.kind === 'WAKE_PING'));
 });
 
 test('깨우기는 그룹 id를 받음 — 주면 그 그룹에서 보일 때만(plan_wake_ping에 p_group_id로 넘김, 아니면 403), 안 주면 서버가 정한 그룹. 다른 한 사람 종류에서는 그룹 id를 버림', async () => {

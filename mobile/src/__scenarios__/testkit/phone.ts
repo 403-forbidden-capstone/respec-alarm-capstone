@@ -428,7 +428,11 @@ export class Phone {
     },
     ackRingScreen: () => {},
     releaseRingOverLock: async () => {},
-    ringNow: async () => {},
+    // 예약 없이 바로 울림(친구 깨우기) — 소리 · 화면은 없고 무엇을 울렸는지만 남김: ringNow:<알람 id>:<강도>:<알람 화면 한 줄>
+    ringNow: async (json: string) => {
+      const p = JSON.parse(json) as Payload & { plan?: { heading?: string } };
+      this.nativeLog.push(`ringNow:${p.alarmId}:${p.intensity}:${p.plan?.heading ?? ''}`);
+    },
     canScheduleExactAlarms: async () => this.exactAlarms,
     canUseFullScreenIntent: async () => true,
     hasUsageAccess: async () => this.usageAccess,

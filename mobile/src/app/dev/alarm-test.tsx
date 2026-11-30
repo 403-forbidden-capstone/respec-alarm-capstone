@@ -17,6 +17,7 @@ import { router } from 'expo-router';
 import { TopBar } from '@/components/ui';
 import { openableHome } from '@/features/alarm/ringExit';
 import { useAuth } from '@/features/auth/AuthProvider';
+import { overrideForFriendWake } from '@/features/push/friendWake';
 import { makeDevAlarmId, makeVoiceTestAlarmId } from '@/lib/alarmSync/devAlarm';
 import {
   AUTO_STEP_MS,
@@ -353,6 +354,24 @@ export default function AlarmTestScreen() {
     refresh();
   }
 
+  // 친구 깨우기 알람 — 서버 없이 샘플 기상 꾸러미에 친구 깨우기 덮어쓰기(한 줄 "수연님이 깨워요" · 출발까지 25분 가정 → 강)를 거쳐 울림. 가짜 데이터 모드에서도 동작
+  async function ringFriendWakeTest() {
+    setMessage(null);
+    try {
+      if (!(await requestNotificationPermission())) {
+        setMessage('알림 권한이 없으면 알림 · 잠금화면 알람 화면이 안 뜸. 앱 설정에서 알림을 허용해 주세요.');
+        return;
+      }
+      const now = nowMillis();
+      const base: RingPackage = { ...testPackage('WAKE', now, `[테스트] ${SAMPLE.title}`, 'SOFT'), subtitle: `테스트 샘플 · 오전 ${SAMPLE.hour}시 ${SAMPLE.title}` };
+      await ringNow(overrideForFriendWake(base, { senderName: '수연', departMs: now + 25 * 60_000, nowMs: now }));
+      setMessage(isAvailable ? '친구 깨우기 알람을 바로 울림 (수연 · 출발까지 25분 → 강)' : '친구 깨우기 울림 기록만 남김 (웹 · iOS 메모리 대체라 소리는 안 남)');
+    } catch (error) {
+      setMessage(`친구 깨우기 실패: ${errorText(error)}`);
+    }
+    refresh();
+  }
+
   async function cancelEverything() {
     try {
       await cancelAll();
@@ -595,6 +614,7 @@ export default function AlarmTestScreen() {
               disabled={!CAN_TRY}
             />
           ))}
+          <Button title="친구 깨우기 알람 (수연 · 출발까지 25분 → 강)" onPress={ringFriendWakeTest} disabled={!CAN_TRY} />
           <Button title="울리는 알람 끄기 (해제 처리)" onPress={stopRinging} disabled={!CAN_TRY} />
           <Button title="모든 알람 취소" color="#B42318" onPress={cancelEverything} disabled={!CAN_TRY} />
           {message ? <Text style={styles.message}>{message}</Text> : null}

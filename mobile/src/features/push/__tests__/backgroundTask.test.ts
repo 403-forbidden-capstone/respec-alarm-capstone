@@ -8,6 +8,11 @@ const mockSync = jest.fn<() => Promise<void>>();
 const mockUser = jest.fn<() => Promise<string | null>>();
 const mockIsMock = jest.fn<() => boolean>();
 const mockRegister = jest.fn<(name: string) => Promise<void>>();
+const mockRingWake = jest.fn<(data: unknown) => Promise<void>>();
+jest.mock('../friendWake', () => ({
+  isFriendWakePush: (data: { kind?: unknown; silent?: unknown }) => data.kind === 'WAKE_PING' && (data.silent === true || data.silent === 'true'),
+  ringFriendWake: (data: unknown) => mockRingWake(data),
+}));
 jest.mock('@/lib/alarmSync', () => ({ syncNow: () => mockSync() }));
 jest.mock('@/lib/user', () => ({ currentUserId: () => mockUser() }));
 jest.mock('@/lib/mode', () => ({ isMock: () => mockIsMock() }));
@@ -24,9 +29,32 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(console, 'warn').mockImplementation(() => {}); // 실패 경로 시험이 개발 경고를 찍음
   mockSync.mockResolvedValue(undefined);
+  mockRingWake.mockResolvedValue(undefined);
   mockUser.mockResolvedValue(ME);
   mockIsMock.mockReturnValue(false);
   mockRegister.mockResolvedValue(undefined);
+});
+
+describe('handlePushTask — 친구 깨우기(조용한 WAKE_PING)는 맞추지 않고 기상 알람을 울림', () => {
+  const wake = (over: Record<string, unknown> = {}) => ({ kind: 'WAKE_PING', silent: true, recipientUserId: ME, path: '/wake', senderName: '수연', ...over });
+
+  it('ringFriendWake로 넘기고 syncNow는 안 부름 (body 모양이 달라도)', async () => {
+    await handlePushTask({ data: { dataString: JSON.stringify(wake()) } });
+    expect(mockRingWake).toHaveBeenCalledWith(wake());
+    expect(mockSync).not.toHaveBeenCalled();
+  });
+
+  it('보이는 깨우기(silent 아님) · 오류 · 가짜 모드 · 빈 body는 안 함, 다른 종류는 그대로 맞추기', async () => {
+    await handlePushTask({ data: wake({ silent: undefined }) });
+    await handlePushTask({ data: wake(), error: { message: 'x' } });
+    await handlePushTask(null);
+    mockIsMock.mockReturnValueOnce(true);
+    await handlePushTask({ data: wake() });
+    expect(mockRingWake).not.toHaveBeenCalled();
+    await handlePushTask({ data: silent() });
+    expect(mockRingWake).not.toHaveBeenCalled();
+    expect(mockSync).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('pushDataOf — 작업 body 모양이 달라도 푸시 data를 찾음', () => {
