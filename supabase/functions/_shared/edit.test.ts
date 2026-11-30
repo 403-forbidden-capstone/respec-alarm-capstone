@@ -6,6 +6,7 @@ import {
   CONFIRM_MOVE_MINUTES,
   alarmChanges,
   applyPatch,
+  sameVersion,
   deleteMode,
   editorVerdict,
   laterRowsToDelete,
@@ -210,4 +211,11 @@ test('pickBaseRow: 예외 아닌 회차 중 가장 늦은 행 → 없으면 이�
   assert.equal(pickBaseRow(series([['x', '2026-11-03', 'CANCELED']])), null);
   assert.equal(pickBaseRow([]), null);
   assert.equal(pickBaseRow(series([['e1', '2026-11-03', 'EDITED'], ['e2', '2026-11-10', 'EDITED']]))?.appointment_id, 'e2');
+});
+
+test('sameVersion: 같은 순간이면 시간대 글자 · 소수점 뒤 0이 달라도 같고, 마이크로초 1이라도 다르면 다름', () => {
+  assert.ok(sameVersion('2026-10-26T09:00:00.1234+09:00', '2026-10-26T00:00:00.123400+00:00'));
+  assert.ok(sameVersion('2026-10-26T00:00:00Z', '2026-10-26T00:00:00.000000+00:00'));
+  assert.ok(!sameVersion('2026-10-26T00:00:00.123456+00:00', '2026-10-26T00:00:00.123457+00:00'));
+  assert.ok(!sameVersion('2026-10-26T00:00:00.999999+00:00', '2026-10-26T00:00:01+00:00'));
 });

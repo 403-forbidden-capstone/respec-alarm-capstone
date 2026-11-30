@@ -175,6 +175,7 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
       await errorOf({ participants: [entry(U1, 10, { alarm_updates: [{ alarm_id: id(100), patch: { original_scheduled_at: FUTURE } }] })] }),
       await errorOf({ participants: [entry(U1, 10, { alarm_inserts: [{ ...insertOf(104, 'ARRIVE'), user_id: U2 }] })] }),
       await errorOf({ expect: { version: 1 }, patch: { title: 'x' } }),
+      await errorOf({ participants: [entry(U1, 10, { alarm_updates: [{ alarm_id: id(100), patch: patchOf(), expect: { sound_key: 'old' } }] })] }),
       await errorOf({ action: 'NOPE' }),
     ];
     const same = (await snapshot()) === before;
@@ -193,6 +194,58 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
     const [ap] = await q(`select title from public.appointments where appointment_id = $1`, [id(1)]);
     await clean();
     return wrongAt === 'P0001 EDIT_CONFLICT' && wrongName === 'P0001 EDIT_CONFLICT' && same && ok === 'OK' && ap.title === '맞음' ? true : { wrongAt, wrongName, same, ok, ap };
+  });
+
+  // 서버가 읽는 것처럼 — 약속 행의 판(updated_at) 글자
+  const versionOf = async (n) => {
+    await su();
+    const [r] = await q(`select to_jsonb(a) ->> 'updated_at' as v from public.appointments a where a.appointment_id = $1`, [id(n)]);
+    return r.v;
+  };
+
+  await check('수정 함수 2-12: 두 기기가 같은 판(updated_at)을 보내면 먼저 것만 써지고 뒤 것은 EDIT_CONFLICT — 아무것도 안 바뀜, 새 판이면 씀', async () => {
+    await seedSeries();
+    const seen = await versionOf(1);
+    const first = await errorOf({ expect: { updated_at: seen }, patch: { title: '첫 기기' } });
+    const before = await snapshot();
+    const second = await errorOf({ expect: { updated_at: seen }, patch: { title: '둘째 기기' }, participants: [entry(U1, 10, { alarm_removes: [id(100)] })] });
+    const same = (await snapshot()) === before;
+    const fresh = await versionOf(1);
+    const retry = await errorOf({ expect: { updated_at: fresh }, patch: { title: '둘째 기기' } });
+    await clean();
+    return first === 'OK' && second === 'P0001 EDIT_CONFLICT' && same && fresh !== seen && retry === 'OK' ? true : { first, second, same, seen, fresh, retry };
+  });
+
+  await check('수정 함수 2-12: 알람 expect — 켜짐 · 시각이 읽은 값과 같으면 쓰고, 그사이 꺼졌거나 옮겨졌거나 없어졌으면 EDIT_CONFLICT(아무것도 안 바뀜). expect 없이 없는 알람은 P0002', async () => {
+    await seedSeries();
+    const write = (alarm, expect) => ({ patch: { title: 'x' }, participants: [entry(U1, 10, { alarm_updates: [{ alarm_id: id(alarm), patch: patchOf(), ...(expect ? { expect } : {}) }] })] });
+    const before = await snapshot();
+    const out = {
+      off: await errorOf(write(100, { is_enabled: false, scheduled_at: FUTURE })),
+      moved: await errorOf(write(100, { is_enabled: true, scheduled_at: NEXT })),
+      gone: await errorOf(write(999, { is_enabled: true, scheduled_at: FUTURE })),
+      goneNoExpect: await errorOf(write(999)),
+    };
+    const same = (await snapshot()) === before;
+    const ok = await errorOf(write(100, { is_enabled: true, scheduled_at: '2030-03-04T10:00:00+09:00' }));
+    await clean();
+    return out.off === 'P0001 EDIT_CONFLICT' && out.moved === 'P0001 EDIT_CONFLICT' && out.gone === 'P0001 EDIT_CONFLICT' && out.goneNoExpect.startsWith('P0002') && same && ok === 'OK' ? true : { out, same, ok };
+  });
+
+  await check('수정 함수 2-12: 공동 약속의 다른 참여자가 빠졌거나(참여 행 없음) 그룹을 나갔으면 EDIT_CONFLICT — 내 것까지 아무것도 안 바뀜. 남의 다른 약속 참여는 여전히 42501', async () => {
+    await seedGroup();
+    await appointment(91, FUTURE, { owner: U2 });
+    await participant(910, 91, U2);
+    const mine = entry(U1, 500, { alarm_updates: [{ alarm_id: id(5000), patch: patchOf() }] });
+    const args = { target: id(50), patch: { title: 'x' }, participants: [mine, entry(U2, 501, { fields })] };
+    await su();
+    await q(`delete from public.appointment_participants where participant_id = $1`, [id(501)]);
+    const before = await snapshot();
+    const left = await errorOf(args);
+    const elsewhere = await errorOf({ ...args, participants: [mine, entry(U2, 910, { fields })] });
+    const same = (await snapshot()) === before;
+    await clean();
+    return left === 'P0001 EDIT_CONFLICT' && elsewhere.startsWith('42501') && same ? true : { left, elsewhere, same };
   });
 
   await check('수정 함수: 이번만 지우기(알람 지우기 + CANCELED 표시) · 이후 모두 지우기(회차 · 규칙 · 재시도 기록 전부)', async () => {
@@ -236,7 +289,7 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
     return bad.startsWith('P0002') && same && r.status === 'OK' && als.every((a) => a.sound_key === 'new') && ap.title === '같이 고침' && ap.creator_id === U1 ? true : { bad, same, r, als, ap };
   });
 
-  await check('수정 함수 공동 약속 권한: 그룹 밖 사람은 P0002 · 나간 참여자의 행은 못 씀(42501) · 지난 날로 옮기기(42501) · 반복 규칙 비우기(22023) — 아무것도 안 바뀜', async () => {
+  await check('수정 함수 공동 약속 권한: 그룹 밖 사람은 P0002 · 나간 참여자의 행이 있으면 EDIT_CONFLICT(2-12) · 지난 날로 옮기기(42501) · 반복 규칙 비우기(22023) — 아무것도 안 바뀜', async () => {
     const group = await seedGroup();
     const before = await snapshot();
     const outsider = await errorOf({ user: U3, target: id(50), patch: { title: 'x' } });
@@ -252,7 +305,7 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
     const leftSelf = await errorOf({ user: U2, target: id(50), patch: { title: 'x' } });
     const leftSame = (await snapshot()) === leftBefore;
     await clean();
-    return outsider.startsWith('P0002') && outsiderDelete.startsWith('P0002') && toPast.startsWith('42501') && rule.startsWith('22023') && same && leftMember.startsWith('42501') && leftSelf.startsWith('P0002') && leftSame
+    return outsider.startsWith('P0002') && outsiderDelete.startsWith('P0002') && toPast.startsWith('42501') && rule.startsWith('22023') && same && leftMember === 'P0001 EDIT_CONFLICT' && leftSelf.startsWith('P0002') && leftSame
       ? true : { outsider, outsiderDelete, toPast, rule, same, leftMember, leftSelf, leftSame };
   });
 
@@ -322,7 +375,7 @@ export default async function testEditRpc({ q, as, su, svc, check, expectErr }) 
     const results = {
       entry: await errorOf({ participants: [{ ...base, alarm_remove: [id(100)] }] }),
       fields: await errorOf({ participants: [{ ...base, fields: [] }] }),
-      update: await errorOf({ participants: [{ ...base, alarm_updates: [{ alarm_id: id(100), patch: patchOf(), expect: {} }] }] }),
+      update: await errorOf({ participants: [{ ...base, alarm_updates: [{ alarm_id: id(100), patch: patchOf(), expected: {} }] }] }),
       attempts: await errorOf({ action: 'DELETE', attempts: { al: true } }),
     };
     const same = (await snapshot()) === before;

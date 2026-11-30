@@ -548,8 +548,10 @@ function rollDueSeries(db: FakeDb, args: Record<string, unknown>) {
 // appointment_edit_apply 흉내 (마이그레이션 20261129230000)
 // ---------------------------------------------------------------------------
 
+let editVersion = 0;
+
 // 한 트랜잭션: 중간에 어디서 실패해도(failOn 포함) 표를 부르기 전으로 되돌림 — 시험이 들고 있던 행 객체는 그대로 두고 칸만 되돌림
-//   권한 확인은 흉내 내지 않음 (실제 SQL은 supabase/tests/edit-rpc.mjs가 확인). 그사이 바뀜(p_expect) · 대상이 없어짐만 같게
+//   권한 확인은 흉내 내지 않음 (실제 SQL은 supabase/tests/edit-rpc.mjs가 확인). 그사이 바뀜(p_expect · 알람 expect · 빠진 참여자) · 대상이 없어짐만 같게
 function appointmentEditApply(db: FakeDb, args: Record<string, unknown>) {
   const saved = Object.entries(db.tables).map(([name, rows]) => ({ name, rows: rows.map((ref) => ({ ref, copy: structuredClone(ref) })) }));
   try {
@@ -566,7 +568,7 @@ function appointmentEditApply(db: FakeDb, args: Record<string, unknown>) {
   }
 }
 
-type EditEntry = { user_id: string; participant_id: string; fields: Row | null; alarm_updates: { alarm_id: string; patch: Row }[]; alarm_inserts: Row[]; alarm_removes: string[] };
+type EditEntry = { user_id: string; participant_id: string; fields: Row | null; alarm_updates: { alarm_id: string; patch: Row; expect?: { is_enabled: unknown; scheduled_at: unknown } }[]; alarm_inserts: Row[]; alarm_removes: string[] };
 
 function applyEdit(db: FakeDb, args: Record<string, unknown>) {
   const fail = (message: string, code: string): never => {
@@ -586,20 +588,28 @@ function applyEdit(db: FakeDb, args: Record<string, unknown>) {
     return fail('appointment_edit_apply: 약속을 못 찾음', 'P0002');
   }
   const seriesId = found.series_id;
-  const expect = args.p_expect as { appointment_at?: string; dest_name?: string } | null;
-  if (expect && (Date.parse(String(expect.appointment_at)) !== Date.parse(String(found.appointment_at)) || expect.dest_name !== found.dest_name)) fail('EDIT_CONFLICT', 'P0001');
+  const expect = args.p_expect as { updated_at?: string } | null;
+  if (expect && expect.updated_at !== found.updated_at) fail('EDIT_CONFLICT', 'P0001'); // 시험 행에 updated_at이 없으면 둘 다 undefined
 
   const deleteIds = args.p_delete_ids as string[];
   if (deleteIds.length) done(db.from('appointments').delete().in('appointment_id', deleteIds));
   if (action === 'LEAVE') done(db.from('appointment_participants').delete().eq('appointment_id', appointmentId).eq('user_id', userId));
 
   const alarms = (args.p_participants as EditEntry[]).map((entry) => {
-    if (!db.rows('appointment_participants').some((p) => p.participant_id === entry.participant_id && p.user_id === entry.user_id)) fail('appointment_edit_apply: 참여 조건을 못 찾음', 'P0002');
+    const other = found.group_id != null && entry.user_id !== userId; // 공동 약속의 다른 참여자 — 빠졌거나 그룹을 나갔으면 EDIT_CONFLICT
+    if (!db.rows('appointment_participants').some((p) => p.participant_id === entry.participant_id && p.user_id === entry.user_id)) {
+      fail(other ? 'EDIT_CONFLICT' : 'appointment_edit_apply: 참여 조건을 못 찾음', other ? 'P0001' : 'P0002');
+    }
+    if (other && !db.rows('group_members').some((m) => m.group_id === found.group_id && m.user_id === entry.user_id && m.invite_status === 'JOINED')) fail('EDIT_CONFLICT', 'P0001');
     // JSON으로 건너가는 것처럼 undefined 칸은 빠짐
     const fields = entry.fields ? (JSON.parse(JSON.stringify(entry.fields)) as Row) : null;
     if (fields) done(db.from('appointment_participants').update(fields).eq('participant_id', entry.participant_id).eq('user_id', entry.user_id));
     const rows: Row[] = [];
     for (const u of entry.alarm_updates) {
+      if (u.expect) {
+        const now = db.rows('alarms').find((a) => a.alarm_id === u.alarm_id);
+        if (!now || now.is_enabled !== u.expect.is_enabled || Date.parse(String(now.scheduled_at)) !== Date.parse(String(u.expect.scheduled_at))) fail('EDIT_CONFLICT', 'P0001');
+      }
       const [row] = done(db.from('alarms').update(u.patch).eq('alarm_id', u.alarm_id).eq('participant_id', entry.participant_id).eq('user_id', entry.user_id).select());
       if (!row) fail('appointment_edit_apply: 알람을 못 찾음', 'P0002');
       rows.push(row);
@@ -609,9 +619,10 @@ function applyEdit(db: FakeDb, args: Record<string, unknown>) {
     return rows;
   });
 
-  if (args.p_clear_rule) done(db.from('appointments').update({ recurrence_rule: null }).eq('creator_id', userId).eq('series_id', seriesId).not('recurrence_rule', 'is', null));
+  const stamp = { updated_at: new Date(Date.UTC(2031, 0, 1) + ++editVersion * 1000).toISOString() }; // 트리거 set_updated_at 흉내
+  if (args.p_clear_rule) done(db.from('appointments').update({ recurrence_rule: null, ...stamp }).eq('creator_id', userId).eq('series_id', seriesId).not('recurrence_rule', 'is', null));
   if (args.p_patch) {
-    const rows = done(db.from('appointments').update(args.p_patch as Row).eq('appointment_id', appointmentId).select());
+    const rows = done(db.from('appointments').update({ ...(args.p_patch as Row), ...stamp }).eq('appointment_id', appointmentId).select());
     if (rows.length !== 1) fail('appointment_edit_apply: 약속을 못 찾음', 'P0002');
   }
   const attempts = args.p_clear_attempts as { all?: boolean; after?: string } | null;

@@ -88,3 +88,12 @@ test('본문이 객체가 아니면 VALIDATION_FAILED', () => {
 test('patch.destination 이름이 비거나 공백이면 조용히 무시하지 않고 거절 (로컬 리뷰 반영)', () => {
   assert.deepEqual(issuesOf({ action: 'UPDATE', appointment_id: ID, patch: { destination: { name: '   ' } } }), ['patch.destination.name']);
 });
+
+test('UPDATE expected_updated_at: DB가 준 글자 그대로 읽음(마이크로초 유지), 안 보내면 칸이 없음, 시각이 아니면 거절', () => {
+  const body = { action: 'UPDATE', appointment_id: ID, patch: { title: 'x' } };
+  const r = read({ ...body, expected_updated_at: '2026-10-26T00:00:00.123456+00:00' });
+  assert.equal(r.action === 'UPDATE' && r.expectedUpdatedAt, '2026-10-26T00:00:00.123456+00:00');
+  assert.equal('expectedUpdatedAt' in read(body), false);
+  assert.deepEqual(issuesOf({ ...body, expected_updated_at: '어제' }), ['expected_updated_at']);
+  assert.deepEqual(issuesOf({ ...body, expected_updated_at: 1 }), ['expected_updated_at']);
+});

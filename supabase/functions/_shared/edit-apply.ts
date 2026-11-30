@@ -1,5 +1,5 @@
 // appointment-edit의 쓰기 — 바꿀 것을 모아 두었다가 DB 함수 appointment_edit_apply 한 번으로 씀 (완결점 2-11)
-//   함수 안이 한 트랜잭션이라 어디서 실패해도 아무것도 안 바뀜. 함수 모양 · 오류는 마이그레이션 20261129230000_appointment_edit_apply.sql
+//   함수 안이 한 트랜잭션이라 어디서 실패해도 아무것도 안 바뀜. 함수 모양 · 오류는 마이그레이션 20261129230000_appointment_edit_apply.sql (동시 수정 보호 2-12는 20261130121000_appointment_edit_version.sql)
 //   쓰기 전에 "쓴 뒤 모습"을 알아야 하는 계산(7.1.3 기상 재판정)은 add()가 돌려주는 planned를 씀
 //   쓴 뒤 응답 · 폰 예약에 쓸 알람 행은 함수가 돌려준 값(DB 기본값 · 시각 모양 그대로)으로 만듦 — result()
 import type { AlarmDiff, AlarmWrite } from './commit-core.ts';
@@ -10,12 +10,15 @@ import type { Db } from './supabase.ts';
 
 export type EditAction = 'UPDATE' | 'DELETE' | 'RESTORE' | 'LEAVE';
 
+// 읽을 때의 알람 — 쓸 때 DB 값이 이것과 다르면 함수가 EDIT_CONFLICT (2-12)
+export type AlarmExpect = Pick<AlarmRow, 'is_enabled' | 'scheduled_at'>;
+
 // p_participants의 한 항목 — 한 사람의 참여 칸과 알람
 export type ParticipantWrite = {
   user_id: string;
   participant_id: string;
   fields: Record<string, unknown> | null;
-  alarm_updates: AlarmDiff['update'];
+  alarm_updates: (AlarmDiff['update'][number] & { expect?: AlarmExpect })[];
   alarm_inserts: (AlarmWrite & { alarm_id: string })[];
   alarm_removes: string[];
 };
@@ -24,7 +27,7 @@ export type ParticipantWrite = {
 export type EditHead = {
   action: EditAction;
   appointmentId: string;
-  expect?: { appointment_at: string; dest_name: string }; // 읽은 뒤 그사이 안 바뀌었어야 하는 값 (공동 약속 고치기, #619)
+  expect?: { updated_at: string }; // 읽은 약속 행의 판 — 그사이 고쳐졌으면 CONFLICT (고치기, 2-12)
   deleteIds?: readonly string[];
   clearRule?: boolean;
   patch?: Record<string, unknown>;
@@ -54,17 +57,22 @@ export class EditBatch {
   //   planned의 순서 = 고친 것 → 만든 것 → 손대지 않은 것
   add(args: { userId: string; participantId: string; fields?: Record<string, unknown>; diff?: AlarmDiff; existing: readonly AlarmRow[] }): PlannedWrite {
     const diff = args.diff ?? { insert: [], update: [], remove: [] };
+    const byId = new Map(args.existing.map((a) => [a.alarm_id, a]));
+    // 이 호출에서 처음 고치는 알람에만 읽을 때의 켜짐 · 시각을 실음 — 앞 항목이 고치거나 만든 알람의 existing은 DB에서 읽은 값이 아니라 계산한 모습
+    const written = new Set(this.entries.flatMap((e) => [...e.write.alarm_updates, ...e.write.alarm_inserts].map((w) => w.alarm_id)));
     const write: ParticipantWrite = {
       user_id: args.userId,
       participant_id: args.participantId,
       fields: args.fields ?? null,
-      alarm_updates: diff.update,
+      alarm_updates: diff.update.map((u) => {
+        const old = byId.get(u.alarm_id);
+        return old && !written.has(u.alarm_id) ? { ...u, expect: { is_enabled: old.is_enabled, scheduled_at: old.scheduled_at } } : u;
+      }),
       alarm_inserts: diff.insert.map((w) => ({ ...w, alarm_id: this.newId() })),
       alarm_removes: diff.remove,
     };
     const index = this.entries.length;
     this.entries.push({ write, existing: args.existing });
-    const byId = new Map(args.existing.map((a) => [a.alarm_id, a]));
     const touched = touchedIds(write);
     const planned: AlarmRow[] = [
       ...write.alarm_updates.map((u) => ({ ...byId.get(u.alarm_id)!, ...u.patch }) as AlarmRow),
@@ -104,11 +112,12 @@ export class EditBatch {
   }
 }
 
+// 읽은 뒤 다른 곳에서 바뀜 (약속 · 알람 · 참여자) — 앱은 새로 읽고 다시 하게 안내
+export const editConflict = () => new HttpError('CONFLICT', '다른 곳에서 먼저 바뀌었어요. 새로 불러온 뒤 다시 해 주세요');
+
 // 함수 오류 → 서버 함수 오류. 그 밖의 DB 오류(제약 위반 · 권한)는 다른 쓰기와 같은 규칙(db.ts)
 function applyFail(error: { message: string; code?: string }): never {
-  if (error.code === 'P0001' && error.message.includes('EDIT_CONFLICT')) {
-    throw new HttpError('CONFLICT', '다른 그룹원이 방금 이 약속을 고쳤어요. 새로 불러온 뒤 다시 해 주세요');
-  }
+  if (error.code === 'P0001' && error.message.includes('EDIT_CONFLICT')) throw editConflict();
   if (error.code === 'P0001' && error.message.includes('EDIT_FORBIDDEN')) throw new HttpError('FORBIDDEN', '이 약속은 지울 수 없어요');
   if (error.code === 'P0002') throw new HttpError('NOT_FOUND', '일정을 찾을 수 없어요');
   dbFail('appointment_edit_apply', error);

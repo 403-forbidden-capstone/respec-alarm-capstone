@@ -1017,7 +1017,7 @@ test('#619: 두 그룹원이 동시에 고치면 늦게 쓴 쪽은 CONFLICT — 
   const racing = {
     from: ctx.service.from,
     rpc: (name: string, args?: Record<string, unknown>) => {
-      row(env.db, id)!.appointment_at = iso('2026-10-29T10:00'); // B가 읽은 뒤 · 쓰기 전에 A가 10:00으로 고침
+      Object.assign(row(env.db, id)!, { appointment_at: iso('2026-10-29T10:00'), updated_at: iso('2026-10-26T10:00') }); // B가 읽은 뒤 · 쓰기 전에 A가 10:00으로 고침 (트리거가 판을 바꿈)
       return env.db.rpc(name, args);
     },
   } as unknown as Db;
@@ -1038,11 +1038,11 @@ test('#619 · 2-11: 참여자 여럿을 쓰다가 마지막 사람에서 실패�
     rpc: (name: string, args?: Record<string, unknown>) => {
       const entries = args!.p_participants as { user_id: string; alarm_updates: { alarm_id: string }[] }[];
       assert.deepEqual(entries.map((e) => e.user_id).sort(), [A, B, 'u-c']);
-      entries.at(-1)!.alarm_updates[0].alarm_id = 'al-없음'; // 앞 두 사람을 쓴 뒤에 실패
+      entries.at(-1)!.alarm_updates[0].alarm_id = 'al-없음'; // 앞 두 사람을 쓴 뒤에 실패 (읽었던 알람이 없어진 것 — 2-12)
       return env.db.rpc(name, args);
     },
   } as unknown as Db;
-  await expectHttp(() => updateAppointment({ ...ctx, service }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)), 'NOT_FOUND');
+  await expectHttp(() => updateAppointment({ ...ctx, service }, upd(id, { at: kst('2026-10-29T08:30') }, 'this', true)), 'CONFLICT');
   assert.equal(stateOf(env.db), before);
 });
 
@@ -1654,3 +1654,84 @@ test('장소 미확정 일정에 장소를 정하면 같은 일정(id 그대로)
   assert.equal(alarmsOf(env.db, id).length, 0, '확인 없이 알람을 만들지 않음');
   assert.deepEqual(res.warnings.map((w) => w.code), ['PLACE_SET_ALARMS_PENDING']);
 });
+
+// ===========================================================================
+// 동시 수정 보호 (완결점 2-12)
+// ===========================================================================
+
+const V0 = '2026-10-26T00:00:00.123456+00:00';
+// 서버가 다 읽고 쓰기 직전에 meanwhile이 한 번 끼어듦 (다른 기기 · 다른 참여자)
+const raceOnce = (ctx: EditCtx, env: Env, meanwhile: () => void): EditCtx => {
+  let done = false;
+  const service = {
+    from: ctx.service.from,
+    rpc: (name: string, args?: Record<string, unknown>) => {
+      if (name === 'appointment_edit_apply' && !done) {
+        done = true;
+        meanwhile();
+      }
+      return env.db.rpc(name, args);
+    },
+  } as unknown as Db;
+  return { ...ctx, service };
+};
+
+test('2-12: 두 기기가 같은 판을 보고 고치면 뒤 요청은 CONFLICT — 먼저 고친 값 그대로, 새 판으로 다시 보내면 저장. 같은 요청을 다시 보내는 것(바뀔 것 없음)은 성공', async () => {
+  const env = setup();
+  const id = await seed(env, A, slot());
+  row(env.db, id)!.updated_at = V0;
+  const first = { ...upd(id, { title: '첫 기기' }, 'this', true), expectedUpdatedAt: V0 };
+  assert.ok((await updateAppointment(ctxFor(env, A), first)).saved);
+  const after = stateOf(env.db);
+  const second = upd(id, { at: kst('2026-10-27T10:00') }, 'this', true);
+  await expectHttp(() => updateAppointment(ctxFor(env, A, { kakao: fakeKakao().lookup }), { ...second, expectedUpdatedAt: V0 }), 'CONFLICT');
+  assert.equal(stateOf(env.db), after);
+  assert.ok((await updateAppointment(ctxFor(env, A), first)).saved); // 답을 못 받아 다시 보냄 — 판이 옛것이어도 바뀔 것이 없어 성공
+  const fresh = row(env.db, id)!.updated_at as string;
+  assert.notEqual(fresh, V0);
+  assert.ok((await updateAppointment(ctxFor(env, A, { kakao: fakeKakao().lookup }), { ...second, expectedUpdatedAt: fresh })).saved);
+  assert.equal(hm(row(env.db, id)!.appointment_at), '10:00');
+});
+
+test('2-12: 판을 안 보내는 요청도, 서버가 읽고 쓰는 사이에 개인 약속이 고쳐지면 CONFLICT이고 아무것도 안 씀', async () => {
+  const env = setup();
+  const id = await seed(env, A, slot());
+  row(env.db, id)!.updated_at = V0;
+  const alarms = JSON.stringify(alarmsOf(env.db, id));
+  const ctx = raceOnce(ctxFor(env, A), env, () => Object.assign(row(env.db, id)!, { title: '다른 기기', updated_at: '2026-10-26T00:00:00.123457+00:00' }));
+  await expectHttp(() => updateAppointment(ctx, upd(id, { at: kst('2026-10-27T08:30') }, 'this', true)), 'CONFLICT');
+  assert.equal(row(env.db, id)!.title, '다른 기기');
+  assert.equal(JSON.stringify(alarmsOf(env.db, id)), alarms);
+});
+
+test('2-12: 계산하는 동안 다른 참여자가 끈 알람은 다시 켜지 않음 — CONFLICT, 다시 보내면 끈 채로 시각만 맞춤', async () => {
+  const { env, id } = await groupCase();
+  const spy = pushSpy();
+  const ctx = ctxFor(env, A, { kakao: fakeKakao().lookup, push: spy.push });
+  const wake = () => alarmsOf(env.db, id, B).find((a) => a.alarm_type === 'WAKE')!;
+  const request = upd(id, { at: kst('2026-10-29T08:30') }, 'this', true);
+  await expectHttp(() => updateAppointment(raceOnce(ctx, env, () => (wake().is_enabled = false)), request), 'CONFLICT');
+  assert.equal(wake().is_enabled, false);
+  assert.equal(hm(row(env.db, id)!.appointment_at), '09:00');
+  assert.equal(spy.sent.length, 0);
+  const before = Date.parse(wake().scheduled_at as string);
+  assert.ok((await updateAppointment(ctx, request)).saved);
+  assert.deepEqual([wake().is_enabled, Date.parse(wake().scheduled_at as string)], [false, before - min(30)]);
+});
+
+for (const [name, leaveNow] of [
+  ['약속에서 빠지면', (db: FakeDb) => (db.tables.appointment_participants = db.rows('appointment_participants').filter((p) => p.user_id !== 'u-c'))],
+  ['그룹을 나가면(참여 행은 남음)', (db: FakeDb) => (db.rows('group_members').find((m) => m.user_id === 'u-c')!.invite_status = 'LEFT')],
+] as const) {
+  test(`2-12: 계산하는 동안 다른 참여자가 ${name} NOT_FOUND가 아니라 CONFLICT — 아무것도 안 쓰고, 다시 보내면 남은 사람으로 저장`, async () => {
+    const { env, id } = await groupCase([A, B, 'u-c']);
+    const ctx = ctxFor(env, A, { kakao: fakeKakao().lookup, push: pushSpy().push });
+    const request = upd(id, { at: kst('2026-10-29T08:30') }, 'this', true);
+    const mine = JSON.stringify(alarmsOf(env.db, id, A));
+    await expectHttp(() => updateAppointment(raceOnce(ctx, env, () => leaveNow(env.db)), request), 'CONFLICT');
+    assert.equal(hm(row(env.db, id)!.appointment_at), '09:00');
+    assert.equal(JSON.stringify(alarmsOf(env.db, id, A)), mine);
+    const again = await updateAppointment(ctx, request);
+    assert.deepEqual([again.saved, again.participants?.updated], [true, 1]);
+  });
+}
