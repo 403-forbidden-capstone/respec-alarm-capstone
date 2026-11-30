@@ -18,9 +18,12 @@ select jobname, schedule, command, active from cron.job where jobname = 'server-
 -- update public.server_health set enabled = true, state = 'up', recent = '', probe_id = null, probe_at = null;
 
 
--- ③ 확인 주소 바꾸기 (서버 주소가 바뀌면 앱 빌드의 EXPO_PUBLIC_API_BASE_URL과 같은 서버의 /health로). 비우면 api는 관찰 안 함(= api 넘김 꺼짐)
+-- ③ 확인 주소 넣기 · 바꾸기 — 운영 값이 들어가는 곳은 여기 하나 (마이그레이션 기본값 없음, 20261130113000)
+--   새 운영 프로젝트를 세우거나 서버 주소가 바뀌면 실행: 앱 빌드의 EXPO_PUBLIC_API_BASE_URL과 같은 서버의 /health. 비우면 api는 관찰 안 함(= api 넘김 꺼짐)
+--   로컬 · 시험 DB에는 운영 주소를 넣지 않음 (남아 있으면 비우기: set probe_url = null)
 -- 주소를 다시 넣을 때도 관찰을 처음부터 (주소를 비우기 전 down이었으면 넣자마자 넘김이 다시 먹음)
 -- update public.server_health set probe_url = 'https://api.respecalarm.com/health', state = 'up', recent = '', probe_id = null, probe_at = null where target = 'api';
+-- update public.server_health set probe_url = null, state = 'up', recent = '', probe_id = null, probe_at = null where target = 'api';
 
 
 -- ④ 서버에만 있는 함수 넣기 (Edge 사본 없음 — 넘기지 않음, mode는 server만 됨)

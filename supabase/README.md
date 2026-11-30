@@ -126,7 +126,7 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 
 | 이름 | 무엇 |
 |---|---|
-| 표 `server_health` | 대상마다 한 줄. `api` = 앱 함수 길 — DB가 1분마다 `probe_url`(기본 `https://api.respecalarm.com/health`, nginx → api 컨테이너까지 앱과 같은 길)을 pg_net으로 GET. `scheduler` = 예약 작업 — `server_heartbeat.alive_at`(스케줄러가 60초마다 씀)이 90초 안인지. `recent` = 최근 관찰 10개(o 성공 · f 실패 · u 모름) |
+| 표 `server_health` | 대상마다 한 줄. `api` = 앱 함수 길 — DB가 1분마다 `probe_url`(서버 `/health`, nginx → api 컨테이너까지 앱과 같은 길. **마이그레이션 기본값 없음** — 운영 값은 `ops/server-failover.sql` ③으로만)을 pg_net으로 GET. 비어 있으면 api는 관찰 안 함. `scheduler` = 예약 작업 — `server_heartbeat.alive_at`(스케줄러가 60초마다 씀)이 90초 안인지. `recent` = 최근 관찰 10개(o 성공 · f 실패 · u 모름) |
 | 표 `server_health_events` | `up` ↔ `down`이 바뀐 순간마다 한 줄 (운영 페이지 `/ops`가 읽을 것). 90일 지나면 지움 |
 | `server_routes.edge_fallback` | `true`(기본, 지금 모든 줄) = Edge에 사본이 있어 넘겨도 됨. `false` = 서버에만 있는 함수(앞으로 AI 함수) — 넘기지 않음, `mode`는 `server`만 가능(제약) |
 | `private.check_server_health()` | pg_cron `server-health`(1분마다)가 부름. 관찰 → 판정 → 바뀌면 기록 |
@@ -146,7 +146,7 @@ select jobid, status, return_message, start_time from cron.job_run_details where
 
 - 끄기 · 주소 바꾸기 · 서버 전용 함수 넣기 SQL은 `ops/server-failover.sql`. `enabled = false`면 관찰을 멈추고 RPC · `run_job`이 상태를 안 봄 = 이 파일 이전 동작
 - 막는 범위 = 서버에 **못 닿음**(EC2 · 컨테이너 · nginx · 인증서). `/health`는 프로세스만 봐서, 서버는 닿는데 토큰 확인 불가(`AUTH_UNAVAILABLE`) · 서버 → DB 끊김 같은 경우는 넘기지 않음 — 그때는 지금처럼 표를 `edge`로
-- 로컬 스택도 마이그레이션대로 운영 `https://api.respecalarm.com/health`를 1분마다 부르고 그 결과를 따름 → 로컬에서 시험할 때는 `probe_url`을 로컬 api(예: `http://host.docker.internal:28000/health`)로 바꾸거나 `enabled = false`
+- 확인 주소: `20261129120000`은 api 줄에 운영 주소를 기본값으로 넣었고, `20261130113000`이 **서버 기록(`server_heartbeat.alive_at`)이 없는 DB**에서 비움 → 새로 만든 로컬 · 시험 DB는 운영 서버를 안 부름. 운영은 기록이 있어 값이 그대로. 새 운영 프로젝트를 세우면 ops ③으로 넣어야 api 넘김이 켜짐. 로컬에서 넘김을 시험할 때는 `probe_url`을 로컬 api(예: `http://host.docker.internal:28000/health`)로. 서버 스케줄러를 돌린 적 있는 로컬 DB는 주소가 남으므로 다시 만들거나 ops ③의 비우기
 - 남는 빈틈: 서버가 저장을 끝낸 직후 응답 전에 죽고, 넘김 뒤 사용자가 같은 저장을 다시 누르면 Edge가 키를 몰라 한 벌 더 생길 수 있음 (반대 방향도 같음). 막으려면 Edge `alarm-commit`도 `alarm_commit_apply`를 부르게 해야 함 — 따로 할 일
 - 시험: `tests/db-check.mjs`의 "서버 자동 넘김" 묶음(관찰 · 판정 · RPC · run_job · 끄기 · 견딤), 앱 `src/lib/__tests__/edgeRoutes.test.ts` · `edgeServer.test.ts`
 
