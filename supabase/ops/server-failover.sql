@@ -23,6 +23,8 @@ select jobname, schedule, command, active from cron.job where jobname = 'server-
 --   로컬 · 시험 DB에는 운영 주소를 넣지 않음 (남아 있으면 비우기: set probe_url = null)
 -- 주소를 다시 넣을 때도 관찰을 처음부터 (주소를 비우기 전 down이었으면 넣자마자 넘김이 다시 먹음)
 -- update public.server_health set probe_url = 'https://api.respecalarm.com/health', state = 'up', recent = '', probe_id = null, probe_at = null where target = 'api';
+
+-- ③-2 확인 주소 비우기 — 로컬 · 시험 DB만. 운영에서는 위 줄과 같이 실행하지 않음(api 넘김이 꺼짐)
 -- update public.server_health set probe_url = null, state = 'up', recent = '', probe_id = null, probe_at = null where target = 'api';
 
 

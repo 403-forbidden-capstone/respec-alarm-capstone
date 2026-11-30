@@ -26,6 +26,7 @@ DB 구조는 `migrations/`의 SQL 파일로만 바꾸고, 실제 프로젝트에
 - DB 비밀번호는 안 넣어도 됨 (CLI가 토큰으로 임시 로그인 역할을 만듦)
 - 적용이 실패하면 Actions → `DB 검사 · 적용` → 그 실행 → Re-run. 아무 변경 없이 다시 넣으려면 Run workflow(main)
 - 배치 키 (아래 "배치") — Vault에 비밀값 두 개를 SQL 편집기에서 한 번 만듦
+- 서버 확인 주소 — `ops/server-failover.sql` ③의 넣기 줄을 SQL 편집기에서 한 번 실행 (안 하면 앱 함수 자동 넘김이 꺼진 채)
 
 ## 배치 (pg_cron → pg_net → 서버 함수)
 
