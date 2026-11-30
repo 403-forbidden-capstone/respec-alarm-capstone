@@ -1,4 +1,4 @@
-// 시나리오 S01 ~ S13 — 기상: 알람이 울린 뒤 해제 · 확인 알림 · 먼저 깼어요 · 미루기 · 놓침 · 재부팅
+// 시나리오 S01 ~ S14 — 기상: 알람이 울린 뒤 해제 · 확인 알림 · 먼저 깼어요 · 미루기 · 놓침 · 재부팅
 //   정답지 = 원인분석_시나리오계획.md 3절 + 사건_부수효과_점검.md 표 (사건 × 폰 알람 · 알림창 · 폰 기억 · 서버 기록 · 본인 화면 · 푸시)
 //   서버 쪽 계산(놓침 판정 · 친구 화면)은 supabase 시나리오가 보고, 여기는 폰 쪽: 앱이 무엇을 쓰고 · 다시 읽고 · 폰 알람과 알림창을 어떻게 바꿨는지
 import './testkit/install';
@@ -626,4 +626,67 @@ describe('S13 친구가 깨우기 2번 → 일어남', () => {
       });
     })
     .expect({ tray: [] });
+});
+
+// 친구 깨우기(WAKE_PING)는 서버가 문구 없는 조용한 데이터 푸시로 보냄 — 받은 폰이 그 사람의 오늘 기상 알람을 지금 울림 (features/push/friendWake.ts)
+//   강도 = 출발(09:20)까지 남은 시간으로 정하되 알람 자체 강도보다 약해지지 않음, 한 줄 = "○○님이 깨워요"
+describe('S14 친구 깨우기 = 조용한 푸시로 기상 알람이 울림', () => {
+  useWorld();
+  const silentPing = (over: Record<string, unknown> = {}) => phone.receiveSilentPush({ kind: 'WAKE_PING', silent: true, recipientUserId: ME, path: '/wake', senderName: '수연', ...over });
+  const asleep = (at: string) => {
+    ringAndDismiss(); // 기상 알람(07:30)은 울렸다가 꺼졌는데 다시 잠듦 — 지금 울리는 중은 아님
+    clock.set(at);
+  };
+
+  scenario('S14 깨우기 알람')
+    .variant('앱이 꺼진 채 받아도 백그라운드 작업이 기상 알람 id로 울림 — 출발까지 25분(08:55)이면 강, 한 줄은 "수연님이 깨워요"')
+    .given(() => startDay({ appOpen: false }))
+    .do(async () => {
+      asleep('08:55');
+      await silentPing();
+    })
+    .expect({ nativeLog: [`ringNow:${WAKE}:STRONG:수연님이 깨워요`], tray: [], check: () => expect(phone.nativeLog).toContain(`ringAt:${WAKE}:${clock.ms('08:55')}`) });
+
+  scenario('S14 깨우기 알람')
+    .variant('출발까지 한참(07:40, 100분)이면 알람 자체 강도(보통)보다 약해지지 않음 — 보통')
+    .given(() => startDay({ appOpen: false }))
+    .do(async () => {
+      asleep('07:40');
+      await silentPing();
+    })
+    .expect({ nativeLog: [`ringNow:${WAKE}:NORMAL:수연님이 깨워요`] });
+
+  scenario('S14 깨우기 알람')
+    .variant('같은 푸시를 앱이 앞에 있어도 한 번만 울림 (받음 리스너)')
+    .given(() => startDay())
+    .do(async () => {
+      asleep('08:55');
+      await silentPing();
+      await silentPing();
+      for (let i = 0; i < 50; i += 1) await Promise.resolve(); // 받음 리스너는 기다리지 않고 돌므로 끝나기를 기다림
+    })
+    .expect({ check: () => expect(phone.nativeLog.filter((l) => l.startsWith('ringNow:'))).toHaveLength(1) });
+
+  scenario('S14 깨우기 알람')
+    .variant('받는 사람이 다른 계정이면 아무것도 안 함')
+    .given(() => startDay({ appOpen: false }))
+    .do(async () => {
+      asleep('08:55');
+      await silentPing({ recipientUserId: 'someone-else' });
+    })
+    .expect({ tray: [], check: () => expect(phone.nativeLog.some((l) => l.startsWith('ringNow:'))).toBe(false) });
+
+  scenario('S14 깨우기 알람')
+    .variant('오늘 켜진 기상 알람이 없으면 예전과 같은 문구의 알림으로 대신 — 누르면 /wake')
+    .given(() => startDay({ appOpen: false }))
+    .do(async () => {
+      db.remove('alarms', { alarm_type: 'WAKE' });
+      asleep('08:55');
+      await silentPing();
+    })
+    .expect({ check: () => {
+      expect(phone.nativeLog.some((l) => l.startsWith('ringNow:'))).toBe(false);
+      const shown = [...phone.tray.values()].filter((t) => t.origin === 'expo');
+      expect(shown.map((t) => t.data)).toEqual([{ kind: 'WAKE_PING', path: '/wake', recipientUserId: ME }]);
+    } });
 });

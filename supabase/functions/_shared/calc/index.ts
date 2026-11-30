@@ -6,6 +6,7 @@ export * from './chain.ts';
 export * from './depart.ts';
 export * from './order.ts';
 export * from './intensity.ts';
+export * from './friend-wake.ts';
 export * from './prepare.ts';
 export * from './pure-prep.ts';
 export * from './pure-prep-basis.ts';

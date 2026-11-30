@@ -6,6 +6,7 @@ import { syncNow } from '@/lib/alarmSync';
 import { isPushData } from '@/lib/push/kinds';
 
 import { registerPushTask } from './backgroundTask';
+import { isFriendWakePush, ringFriendWake } from './friendWake';
 import { needsAlarmSync, needsGroupTabBelow, pushHref } from './link';
 
 // 서버 푸시(친구 · 그룹 알림)를 눌렀을 때 화면 이동 · 받았을 때 폰 알람 맞추기 — 안드로이드만, 웹 · 시험에서는 expo-notifications를 읽지 않음
@@ -88,6 +89,7 @@ export function usePushLinks({ active, userId }: { active: boolean; userId: stri
       const received = notifications.addNotificationReceivedListener((n: Incoming) => {
         const data = n.request.content.data;
         if (needsAlarmSync(data, live.current.userId)) void syncNow();
+        else if (isFriendWakePush(data)) void ringFriendWake(data); // 친구 깨우기(조용한 푸시) — 기상 알람을 지금 울림. 백그라운드 작업이 같은 푸시를 받아도 한 번만 울림
       });
       return () => {
         tapped.remove();

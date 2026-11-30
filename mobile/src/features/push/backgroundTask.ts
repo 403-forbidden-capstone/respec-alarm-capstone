@@ -2,6 +2,7 @@
 //   폰이 앱 화면 없이 JS만 깨워(헤드리스) 폰 알람을 서버와 다시 맞춤 (G2). expo-notifications 백그라운드 알림 작업(expo-task-manager)
 //   · 불러오기만 해도 작업이 정의되므로 앱 진입 파일(mobile/index.js)이 expo-router보다 먼저 import함 — 지오펜스 작업(features/location/task)과 같은 이유
 //     (앱이 꺼진 채 푸시로 깨면 화면(_layout)은 평가되지 않아 진입 파일에서 정의해야 함). 작업 등록(registerAsync)은 앱을 열 때마다 usePushLinks가 함(등록은 앱을 한 번 열어야 생김)
+//   · 친구 깨우기(WAKE_PING 조용한 푸시)는 맞추지 않고 features/push/friendWake.ts ringFriendWake가 기상 알람을 지금 울림
 //   · 받는 사람이 지금 로그인한 계정일 때만 맞춤 (needsAlarmSync — 앞에 떠 있을 때 받는 리스너와 같은 판정). 알림은 안 띄움
 //   · 맞추기는 앞에 있을 때와 같은 syncNow(기록 올리기 → 반복 회차 → 서버 ↔ 폰 맞추기). 세션 · supabase 클라이언트는 AsyncStorage에서 읽으므로 화면 없이도 동작(만료됐으면 getSession이 새로 고침)
 //     가짜 데이터 모드는 아무것도 안 함(지오펜스 작업과 같음)
@@ -16,6 +17,7 @@ import { isMock } from '@/lib/mode';
 import { isPushData, isSilentPush } from '@/lib/push/kinds';
 import { currentUserId } from '@/lib/user';
 
+import { isFriendWakePush, ringFriendWake } from './friendWake';
 import { needsAlarmSync } from './link';
 
 export const PUSH_TASK = 'respec-push-reconcile';
@@ -50,6 +52,7 @@ export async function handlePushTask(body: { data?: unknown; error?: unknown } |
     if (isMock()) return;
     const data = pushDataOf(body.data);
     if (!data || !isSilentPush(data)) return;
+    if (isFriendWakePush(data)) return await ringFriendWake(data); // 친구 깨우기: 알람을 맞추는 대신 그 사람의 오늘 기상 알람을 지금 울림 (실패해도 알림으로 대신, 던지지 않음)
     const me = await currentUserId();
     if (!needsAlarmSync(data, me)) return;
     await syncNow();
