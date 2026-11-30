@@ -11,7 +11,7 @@ import { hasEarlierWake, isEveningWake, type SameDayWake } from './calc/index.ts
 import { diffAlarms, type AlarmDiff, type AlarmWrite } from './commit-core.ts';
 import { isPlacePending, summarize } from './commit.ts';
 import { must } from './db.ts';
-import { EditBatch, type EditHead, type PlannedWrite } from './edit-apply.ts';
+import { EditBatch, editConflict, type EditHead, type PlannedWrite } from './edit-apply.ts';
 import {
   alarmChanges,
   CONFIRM_MOVE_MINUTES,
@@ -21,6 +21,7 @@ import {
   editorVerdict,
   laterRowsToDelete,
   needsConfirm,
+  sameVersion,
   scopeEffect,
   wakeAction,
   wakesOfRows,
@@ -86,8 +87,8 @@ export type LeaveResponse = Common & { left: boolean };
 // 읽기 도우미
 // ---------------------------------------------------------------------------
 
-type EditRow = SeriesAppointmentRow & { exception_kind: ExceptionKind | null };
-const APPOINTMENT_COLUMNS = `${SERIES_APPOINTMENT_COLUMNS}, exception_kind`;
+type EditRow = SeriesAppointmentRow & { exception_kind: ExceptionKind | null; updated_at: string }; // updated_at = 약속의 판 (2-12)
+const APPOINTMENT_COLUMNS = `${SERIES_APPOINTMENT_COLUMNS}, exception_kind, updated_at`;
 const PARTICIPANT_COLUMNS = 'participant_id, appointment_id, user_id, origin_name, origin_lat, origin_lng, transport_type, est_travel_minutes, travel_source, prepare_minutes, prepare_value_source, buffer_minutes, prepare_advance_minutes, wake_detached';
 
 type Target = { appointment: EditRow; participant: ParticipantRow | null; alarms: AlarmRow[] };
@@ -619,6 +620,8 @@ export async function updateAppointment(ctx: EditCtx, req: Extract<EditRequest, 
 
   const result: UpdateResponse = { ...common(row.appointment_id), saved: true, needs_confirm: false, changes: [], alarms: alarms.map(summarize), deleted_appointment_ids: [] };
   if (!patched.any && effect.rule.kind === 'KEEP') return result; // 바뀐 것이 없음 — 같은 요청을 두 번 보내면 두 번째가 여기
+  // 화면에 보여 준 판(expected_updated_at) 뒤에 고쳐진 약속은 덮지 않음 (2-12). 위의 "바뀐 것이 없음"(다시 보내기)은 판이 달라도 성공
+  if (req.expectedUpdatedAt !== undefined && !sameVersion(req.expectedUpdatedAt, row.updated_at)) throw editConflict();
 
   const tz = await env.tz();
   const oldAt = new Date(row.appointment_at);
@@ -696,7 +699,7 @@ export async function updateAppointment(ctx: EditCtx, req: Extract<EditRequest, 
   await batch.apply(ctx.service, ctx.userId, {
     action: 'UPDATE',
     appointmentId: row.appointment_id,
-    ...(group ? { expect: { appointment_at: row.appointment_at, dest_name: row.dest_name } } : {}),
+    expect: { updated_at: row.updated_at },
     deleteIds: laterIds,
     clearRule,
     patch: rowPatch,
