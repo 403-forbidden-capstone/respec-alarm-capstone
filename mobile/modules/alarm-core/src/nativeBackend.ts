@@ -35,6 +35,8 @@ export type NativeAlarmCore = {
   setBriefingDevice?(json: string): Promise<void>;
   getBriefingDevice?(): Promise<BriefingDeviceInfo | null>;
   clearBriefingDevice?(): Promise<void>;
+  // 기기 길의 서버 전환 스위치 — 예전 APK에서는 undefined (네이티브는 늘 Edge)
+  setDeviceRoutes?(json: string | null): Promise<void>;
   // 개발 화면 AI 음성 시험 — 예전 APK에서는 undefined (index.ts가 안내 문구로 거절)
   ringVoiceTest?(payload: string, voiceJson: string): Promise<VoiceTestInfo>;
   voiceTestStatus?(): Promise<VoiceTestStatus>;
@@ -81,6 +83,9 @@ export function createNativeBackend(native: NativeAlarmCore): AlarmBackend {
     getBriefingDevice: async () => (await native.getBriefingDevice?.()) ?? null,
     clearBriefingDevice: async () => {
       await native.clearBriefingDevice?.();
+    },
+    setDeviceRoutes: async (value) => {
+      await native.setDeviceRoutes?.(value ? JSON.stringify(value) : null);
     },
   };
 }

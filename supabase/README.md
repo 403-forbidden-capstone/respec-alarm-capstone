@@ -89,7 +89,9 @@ update public.server_routes set mode = 'edge'   where kind = 'job' and name = 'w
 update public.server_routes set mode = 'edge' where mode <> 'edge' and edge_fallback;
 ```
 
-**앱이 표를 쓰는 법** (M2, `mobile/src/lib/edge.ts` · `edgeRoutes.ts` — 앱 JS는 서버 함수를 `callEdge()` 한 곳으로만 부름. 예외 둘: 폰 네이티브가 같은 기기 키로 Edge `alarm-briefing-device`(새벽 브리핑 갱신) · `alarm-events-device`(알림 버튼 · 자동 기상 판정을 앱 없이 올림)를 직접 부르는 길(`lib/alarmSync/briefingDevice.ts`, 이 스위치 · 표를 안 거침. 기록 올리는 함수 주소는 키에 담긴 `alarm-briefing-device` 주소의 끝만 바꿔 Kotlin `DeviceUploadRules.eventsUrl`이 만듦)과 개발 빌드의 로컬 Live 토큰 서버)
+**앱이 표를 쓰는 법** (M2, `mobile/src/lib/edge.ts` · `edgeRoutes.ts` — 앱 JS는 서버 함수를 `callEdge()` 한 곳으로만 부름. 예외 둘: 폰 네이티브가 같은 기기 키로 `alarm-briefing-device`(새벽 브리핑 갱신) · `alarm-events-device`(알림 버튼 · 자동 기상 판정을 앱 없이 올림) · `group-status-device`(기상 알람 그룹 상태 안내)를 직접 부르는 길(`lib/alarmSync/briefingDevice.ts`)과 개발 빌드의 로컬 Live 토큰 서버)
+
+**기기 길의 전환 스위치** (`DeviceRoutes.kt`, 다음 APK부터): 네이티브는 로그인 토큰이 없어 표를 못 읽으므로 앱이 알람을 맞출 때마다 세 함수의 답을 폰에 넘김(`syncDeviceRoutes` — 표를 못 읽으면 폰의 것을 그대로 둠). 저장한 지 24시간 안이고 같은 계정이면 `server`인 함수는 우리 서버 `/fn/<이름>`을 먼저 부르고, 못 쓰는 응답(연결 실패 · 시간 초과 · 5xx · 404 · 405)이면 그 자리에서 Edge로 한 번 더(그룹 상태의 음성 요청은 어떤 실패든). 그 밖(저장 없음 · 오래됨 · 다른 계정 · https가 아님)은 Edge. 표를 `edge`로 되돌려도 앱을 안 열면 **최대 24시간** 서버를 계속 부름(서버가 응답하는 한). 키에 담긴 주소(Edge `alarm-briefing-device`)와 끝만 바꾸는 방식(`DeviceUploadRules.eventsUrl`)은 그대로. 지금 APK(v0.0.2 포함)는 늘 Edge
 
 - 서버 주소는 앱 빌드에 고정(`EXPO_PUBLIC_API_BASE_URL`, https · origin 하나만). 없거나 모양이 틀리면 표를 묻지도 않고 Edge만 부름 → 표가 잘못 바뀌어도 로그인 토큰이 남의 주소로 가지 않음. 이 값을 EAS 환경 · 웹 빌드에 넣는 것은 서버 배포(완결점 1-7) 뒤
 - 로그인한 뒤 `get_server_routes()`를 읽어 1분 동안 씀(사용자가 바뀌면 바로 다시, 11/29 E4 전에는 5분). 못 읽으면(오류 · 모양 이상 · 3초 넘게 걸림) **전부 `edge`**, 옛 값도 안 씀. 실패하면 30초 동안은 다시 안 물음 → 표를 `edge`로 되돌려도 앱에는 **최대 1분**(앱을 다시 켜면 바로) 뒤에 반영됨. 서버를 못 쓰는 응답(네트워크 · 시간 초과 · 서버 오류 등)을 받으면 그 자리에서 캐시를 버려 다음 호출이 표를 새로 읽음(아래 "서버 자동 넘김"). 옛 APK(v0.0.2)는 이 코드가 없어 계속 Edge만 부름

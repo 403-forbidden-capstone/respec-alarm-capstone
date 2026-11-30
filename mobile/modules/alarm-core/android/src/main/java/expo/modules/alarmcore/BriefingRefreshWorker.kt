@@ -36,10 +36,13 @@ class BriefingRefreshWorker(context: Context, params: WorkerParameters) : Worker
     // 키가 없으면(로그아웃 · 아직 발급 전) 안 함 — 앱을 열 때 맞추기가 받음
     val credential = BriefingCredential.load(applicationContext) ?: return Result.success()
 
-    val (status, body) = try {
-      post(credential, id)
-    } catch (e: IOException) {
-      null to null
+    // 서버 전환 스위치를 따름 — 우리 서버가 담당이면 먼저 부르고, 못 쓰면 Edge (DeviceRoutes)
+    val (status, body) = DeviceRoutes.call(applicationContext, credential, credential.url, { reply: Pair<Int?, String?> -> DeviceUploadRules.serverUnusable(reply.first) }) { url ->
+      try {
+        if (isStopped) null to null else post(url, credential, id)
+      } catch (e: IOException) {
+        null to null
+      }
     }
     val deadline = BriefingRules.refreshDeadline(alarm.atMillis)
     // 응답을 기다리는 사이 알람이 지워졌거나(삭제 · 끔 · 로그아웃) 작업이 취소됐으면 쓰지 않음 — 지운 알람 폴더에 브리핑이 다시 생기지 않게
@@ -70,12 +73,12 @@ class BriefingRefreshWorker(context: Context, params: WorkerParameters) : Worker
     return if (BriefingRules.shouldRetry(runAttemptCount, now, backoff, deadline)) Result.retry() else Result.success()
   }
 
-  private fun post(c: BriefingCredential.Credential, alarmId: String): Pair<Int, String?> {
+  private fun post(url: String, c: BriefingCredential.Credential, alarmId: String): Pair<Int?, String?> {
     val payload = JSONObject()
       .put("alarm_id", alarmId)
       .put("have", org.json.JSONArray(VoiceBriefing.hashes(applicationContext, alarmId)))
       .toString()
-    val conn = (URL(c.url).openConnection() as HttpURLConnection).apply {
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
       requestMethod = "POST"
       connectTimeout = CONNECT_TIMEOUT_MS
       readTimeout = READ_TIMEOUT_MS

@@ -181,6 +181,13 @@ export type BriefingDeviceKey = { url: string; apikey: string; token: string; us
 export type BriefingDeviceInfo = Pick<BriefingDeviceKey, 'userId' | 'deviceId' | 'expiresAt'>;
 
 /**
+ * 기기 길의 서버 전환 스위치 — 네이티브가 기기 키로 직접 부르는 함수(alarm-briefing-device · alarm-events-device · group-status-device)가
+ * 우리 서버로 갈지 (DeviceRoutes.kt, 저장한 지 24시간 안 · 같은 계정일 때만 씀. 서버를 못 쓰면 Edge)
+ * base = 우리 서버 주소(https, origin만), server = server_routes가 server라고 한 함수 이름
+ */
+export type DeviceRoutes = { userId: string; base: string; server: string[] };
+
+/**
  * 개발 화면 AI 음성 시험 — 샘플 문장 + 끌 것 (sound: 알람음 크기 0, voice: AI 음성 안 읽음)
  * gemini: 3 · 4단계 음성 출처 모의 (네이티브 VoiceTest.geminiMode) — CACHE(기본) 실제 알람이 받아 둔 개인화 캐시(없으면 예비 WAV)
  *   · FALLBACK 캐시 없음(한도 초과 · 네트워크 실패 · 비행기 모드와 같음) → 그 단계 예비 WAV · BROKEN 깨진 캐시 → 예비 WAV · ANDROID 예비 WAV도 못 씀 → Android TTS
@@ -288,4 +295,6 @@ export type AlarmBackend = {
   setBriefingDevice(value: BriefingDeviceKey): Promise<void>;
   getBriefingDevice(): Promise<BriefingDeviceInfo | null>;
   clearBriefingDevice(): Promise<void>;
+  /** 기기 길의 서버 전환 스위치 저장 (null = 지움). 기기 키를 지우면 같이 지워짐 */
+  setDeviceRoutes(value: DeviceRoutes | null): Promise<void>;
 };

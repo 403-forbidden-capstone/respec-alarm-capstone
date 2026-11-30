@@ -95,6 +95,51 @@ class DeviceUploadRulesTest {
     assertNull(DeviceUploadRules.groupStatusUrl("https://x.supabase.co/functions/v1/other"))
   }
 
+  private val edgeEvents = "https://x.supabase.co/functions/v1/alarm-events-device"
+  private val savedAt = 1_795_000_000_000L
+  private fun routes(server: Set<String> = setOf("alarm-events-device"), base: String = "https://api.example.com", userId: String = "u1") =
+    DeviceUploadRules.ServerRoutes(userId, base, server, savedAt)
+
+  @Test
+  fun serverFirstThenEdgeOnlyWhenTableSaysServer() {
+    assertEquals(listOf("https://api.example.com/fn/alarm-events-device", edgeEvents), DeviceUploadRules.targets(edgeEvents, routes(), "u1", savedAt))
+    assertEquals(listOf(edgeEvents), DeviceUploadRules.targets(edgeEvents, routes(server = setOf("group-status-device")), "u1", savedAt)) // 이 함수는 edge
+    assertEquals(listOf(edgeEvents), DeviceUploadRules.targets(edgeEvents, null, "u1", savedAt)) // 앱이 안 넘겨 줌(예전 JS · 로그아웃)
+    assertEquals(listOf(edgeEvents), DeviceUploadRules.targets(edgeEvents, routes(userId = "u2"), "u1", savedAt)) // 다른 계정의 길
+    assertEquals(listOf(edgeEvents), DeviceUploadRules.targets(edgeEvents, routes(base = "http://api.example.com"), "u1", savedAt)) // 키를 평문으로 안 보냄
+  }
+
+  @Test
+  fun oldRoutesFallBackToEdge() {
+    val last = savedAt + DeviceUploadRules.ROUTES_MAX_AGE_MILLIS - 1
+    assertEquals(2, DeviceUploadRules.targets(edgeEvents, routes(), "u1", last).size)
+    assertEquals(listOf(edgeEvents), DeviceUploadRules.targets(edgeEvents, routes(), "u1", last + 1))
+    assertEquals(listOf(edgeEvents), DeviceUploadRules.targets(edgeEvents, routes(), "u1", savedAt - 1)) // 시계가 뒤로 감
+  }
+
+  @Test
+  fun serverBaseIsHttpsOriginOnly() {
+    assertEquals("https://api.example.com", DeviceUploadRules.serverBase("https://api.example.com/"))
+    assertEquals("https://api.example.com:8443", DeviceUploadRules.serverBase(" https://api.example.com:8443 "))
+    val bad = listOf("http://api.example.com", "https://", "https://u:p@api.example.com", "https://api.example.com/path", "https://api.example.com?q=1", "https://api.example.com#x", "api.example.com", "")
+    for (raw in bad) assertNull(raw, DeviceUploadRules.serverBase(raw))
+  }
+
+  @Test
+  fun edgeIsTriedOnlyWhenServerIsUnusable() {
+    for (status in listOf(null, 500, 502, 503, 504, 404, 405)) assertTrue("$status", DeviceUploadRules.serverUnusable(status))
+    for (status in listOf(200, 204, 400, 401, 403, 409, 429)) assertFalse("$status", DeviceUploadRules.serverUnusable(status))
+    val called = mutableListOf<String>()
+    fun run(answers: Map<String, Int?>): Int? =
+      DeviceUploadRules.firstUsable(listOf("server", "edge"), { s: Int? -> DeviceUploadRules.serverUnusable(s) }) { called.add(it); answers[it] }
+    assertEquals(200, run(mapOf("server" to 200)))
+    assertEquals(listOf("server"), called.toList())
+    called.clear()
+    assertEquals(200, run(mapOf("server" to null, "edge" to 200)))
+    assertEquals(listOf("server", "edge"), called.toList())
+    assertEquals(503, run(mapOf("server" to 500, "edge" to 503))) // 마지막 답
+  }
+
   @Test
   fun retryOnlyForTransientFailuresWithinLimit() {
     assertFalse(DeviceUploadRules.shouldRetry(200, 0))

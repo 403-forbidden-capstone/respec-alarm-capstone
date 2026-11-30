@@ -1,5 +1,6 @@
 package expo.modules.alarmcore
 
+import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -56,6 +57,48 @@ object DeviceUploadRules {
   private fun siblingUrl(briefingUrl: String, function: String): String? {
     val trimmed = briefingUrl.trimEnd('/')
     return if (trimmed.endsWith(BRIEFING_FUNCTION)) trimmed.removeSuffix(BRIEFING_FUNCTION) + function else null
+  }
+
+  // --- 서버 전환 스위치 (기기 길) — 앱 JS lib/edge.ts와 같은 규칙: 표가 server라고 한 함수는 우리 서버, 못 쓰면 Edge ---
+
+  /** 앱이 저장해 둔 서버 길 — base = 우리 서버 주소, server = 서버가 담당인 함수 이름 */
+  data class ServerRoutes(val userId: String, val base: String, val server: Set<String>, val savedAtMillis: Long)
+
+  /** 저장해 둔 길을 믿는 시간 — 앱이 이보다 오래 안 열렸으면 Edge (그 사이 표를 edge로 되돌렸을 수 있음, Edge 사본은 늘 있음) */
+  const val ROUTES_MAX_AGE_MILLIS = 24 * 60 * 60 * 1000L
+
+  /**
+   * 기기 함수 하나를 부를 주소를 순서대로 — 표가 그 함수를 server라고 했으면 [우리 서버 /fn/<이름>, Edge], 아니면 [Edge]
+   * 다른 계정의 길 · 오래된 길 · https가 아닌 서버 주소는 안 씀
+   */
+  fun targets(edgeUrl: String, routes: ServerRoutes?, userId: String, nowMillis: Long): List<String> {
+    val edgeOnly = listOf(edgeUrl)
+    val function = edgeUrl.trimEnd('/').substringAfterLast('/')
+    if (routes == null || routes.userId != userId || function !in routes.server) return edgeOnly
+    if (nowMillis - routes.savedAtMillis !in 0L until ROUTES_MAX_AGE_MILLIS) return edgeOnly
+    val base = serverBase(routes.base) ?: return edgeOnly
+    return listOf("$base/fn/$function", edgeUrl)
+  }
+
+  /** 우리 서버 주소 — https · origin만 (앱 edgeRoutes.ts serverBaseUrl과 같은 조건). 아니면 null → 기기 키가 다른 주소로 가지 않음 */
+  fun serverBase(raw: String): String? {
+    val text = raw.trim()
+    val uri = runCatching { URI(text) }.getOrNull() ?: return null
+    val originOnly = uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")
+    return if ("https".equals(uri.scheme, ignoreCase = true) && !uri.host.isNullOrEmpty() && originOnly) text.trimEnd('/') else null
+  }
+
+  /** 서버를 못 쓰는 응답 → Edge로 한 번 더 (연결 실패 · 시간 초과(null) · 5xx · 경로 없음 404 · 405). 401 · 400 · 429는 Edge도 같은 답이라 안 보냄 */
+  fun serverUnusable(status: Int?): Boolean = status == null || status >= 500 || status == 404 || status == 405
+
+  /** 순서대로 부르고 쓸 수 있는 답이 나오면 그만 — 마지막으로 부른 답을 돌려줌 */
+  fun <T> firstUsable(targets: List<String>, unusable: (T) -> Boolean, call: (String) -> T): T {
+    var result = call(targets.first())
+    for (next in targets.drop(1)) {
+      if (!unusable(result)) break
+      result = call(next)
+    }
+    return result
   }
 
   /** 응답 상태 → 다시 시도할지. 2xx 끝 · 401(키 만료) · 403 · 404 · 400은 다시 해도 같음 → 그만 (앱이 열릴 때 올림) · 408 · 429 · 5xx · 연결 실패(null)는 한도까지 다시 */
