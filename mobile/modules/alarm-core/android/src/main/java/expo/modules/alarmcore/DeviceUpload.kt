@@ -72,8 +72,12 @@ object DeviceUpload {
     .put("input_source", record.inputSource)
     .apply { record.snoozeMinutes?.let { put("snooze_minutes", it) } }
 
-  /** 서버 함수에 보냄. 응답 상태를 돌려줌 (연결 실패면 null) */
-  internal fun post(credential: BriefingCredential.Credential, url: String, body: JSONObject): Int? {
+  /** 기록 올리는 함수에 보냄 — 서버 전환 스위치를 따라 우리 서버 먼저(못 쓰면 Edge). 같은 client_event_id라 두 곳에 가도 한 줄. 응답 상태(연결 실패면 null) */
+  internal fun send(context: Context, credential: BriefingCredential.Credential, edgeUrl: String, body: JSONObject): Int? =
+    DeviceRoutes.call(context, credential, edgeUrl, { status: Int? -> DeviceUploadRules.serverUnusable(status) }) { post(credential, it, body) }
+
+  /** 주소 하나에 보냄. 응답 상태를 돌려줌 (연결 실패면 null) */
+  private fun post(credential: BriefingCredential.Credential, url: String, body: JSONObject): Int? {
     return try {
       val conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
@@ -206,7 +210,7 @@ class DeviceEventUploadWorker(context: Context, params: WorkerParameters) : Work
     val record = AlarmEventLog.pending(applicationContext).firstOrNull { it.clientEventId == id }
     val credential = BriefingCredential.load(applicationContext)
     val url = DeviceUploadRules.eventTarget(record != null, credential?.url) ?: return Result.success()
-    val status = DeviceUpload.post(credential!!, url, JSONObject().put("events", JSONArray().put(DeviceUpload.eventJson(record!!))))
+    val status = DeviceUpload.send(applicationContext, credential!!, url, JSONObject().put("events", JSONArray().put(DeviceUpload.eventJson(record!!))))
     return if (DeviceUploadRules.shouldRetry(status, runAttemptCount)) Result.retry() else Result.success()
   }
 }
@@ -241,7 +245,7 @@ class WakeJudgeWorker(context: Context, params: WorkerParameters) : Worker(conte
       .put("record_date", confirm.recordDate)
       .put("wake_confirmed_at", confirm.confirmedAtIso)
       .put("wake_reported_at", confirm.reportedAtIso)
-    val status = DeviceUpload.post(credential!!, url, JSONObject().put("events", JSONArray().put(event)).put("wake", wake))
+    val status = DeviceUpload.send(applicationContext, credential!!, url, JSONObject().put("events", JSONArray().put(event)).put("wake", wake))
     return if (DeviceUploadRules.shouldRetry(status, runAttemptCount)) Result.retry() else Result.success()
   }
 

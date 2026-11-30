@@ -414,7 +414,7 @@ class AlarmPlaybackService : Service() {
   }
 
   // 울림 회차마다 한 번 그룹 상태를 새로 받음 (미루기 뒤 다시 울림 = 새 울림 번호 → 앞 기록을 버리고 새로). 기상 알람 · 음성이 있는 울림만
-  //   같은 회차에서 다시 불려도(서비스 중복 콜백 · 재울림 처리) 조회하지 않음. 실패 · 시간 초과면 이 회차는 안내 없이 (다시 시도 없음)
+  //   같은 회차에서 다시 불려도(서비스 중복 콜백 · 재울림 처리) 조회하지 않음. 실패 · 시간 초과면 이 회차는 안내 없이 (다시 시도 없음 — 서버 → Edge 넘기기만 GroupStatusVoice 안에서)
   private fun startGroupStatus(alarm: StoredAlarm) {
     if (alarm.type != "WAKE" || VoiceTest.isVoiceTestAlarm(alarm.alarmId)) return
     val key = "${alarm.alarmId}#$ringToken"

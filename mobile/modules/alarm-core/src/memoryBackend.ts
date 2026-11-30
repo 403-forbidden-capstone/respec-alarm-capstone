@@ -152,6 +152,7 @@ export function createMemoryBackend(now: () => number = Date.now): AlarmBackend 
     async clearBriefingDevice() {
       device = null;
     },
+    async setDeviceRoutes() {},
     addEventListener(listener) {
       listeners.add(listener);
       return {

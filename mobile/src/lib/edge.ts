@@ -1,5 +1,6 @@
-// 서버 함수(Edge Function) 호출 — 앱 JS는 이 함수로만 부름 (전체작업계획 7절 "서버 함수 호출"). 예외 둘: 폰 네이티브가 기기 키로 Edge alarm-briefing-device(BriefingRefreshWorker, 새벽 브리핑 갱신) ·
-// alarm-events-device(DeviceUpload, 알림 버튼 · 자동 기상 판정 기록)를 직접 부르고(lib/alarmSync/briefingDevice.ts — 이 스위치 · 표를 안 거침), 개발 빌드는 EXPO_PUBLIC_LIVE_TOKEN_URL로 로컬 Live 토큰 서버를 직접 부름(features/voice/api.ts)
+// 서버 함수(Edge Function) 호출 — 앱 JS는 이 함수로만 부름 (전체작업계획 7절 "서버 함수 호출"). 예외 둘: 폰 네이티브가 기기 키로 alarm-briefing-device(BriefingRefreshWorker, 새벽 브리핑 갱신) ·
+// alarm-events-device(DeviceUpload, 알림 버튼 · 자동 기상 판정 기록) · group-status-device(GroupStatusVoice)를 직접 부르고(lib/alarmSync/briefingDevice.ts — 이 파일은 안 거치지만 앱이 넘겨 준 전환 스위치 답을 따름, DeviceRoutes.kt),
+// 개발 빌드는 EXPO_PUBLIC_LIVE_TOKEN_URL로 로컬 Live 토큰 서버를 직접 부름(features/voice/api.ts)
 //   const result = await callEdge<응답 모양>('alarm-commit', { ...요청 })
 //   · 로그인 토큰은 supabase-js가 자동으로 실음 (세션이 없으면 서버가 AUTH_REQUIRED)
 //   · 실패는 늘 EdgeError(= UserError)로 던짐 → useAction이 토스트로 보여 줌. 서버 원문(message)은 쓰지 않고 code로 문구를 고름
@@ -25,7 +26,7 @@
 //     공개 키 못 받음 AUTH_UNAVAILABLE · 경로 없음 404 · 405)로 답하면 Edge로 한 번만 더 = "서버 1번 → Edge 1번"으로 끝(retry 옵션과 합쳐서).
 //     서버가 연속 3번 못 쓸 상태면 5분 동안은 서버를 건너뛰고 바로 Edge, 5분 뒤에는 한 건만 서버로 시험(차단기). 카카오 같은 바깥 서비스 문제(PLACE_UNAVAILABLE)는
 //     서버가 아니라 바깥 문제라 Edge로 안 보냄(Edge도 같은 카카오를 부름)
-//   · 못 막는 것: 200인데 내용이 틀린 응답 · 토큰 검사 차이는 계약 시험 · canary가 막음. 쓰기 함수는 서버가 실패해도 Edge로 대신 부르지 않음(이미 처리됐을 수 있어 두 번 쓰면 안 됨)
+//   · 못 막는 것: 200인데 내용이 틀린 응답 · 토큰 검사 차이는 계약 시험 · canary가 막음. 쓰기 함수는 서버가 실패해도 Edge로 대신 부르지 않음(이미 처리됐을 수 있어 두 번 쓰면 안 됨. 폰 네이티브의 기기 길은 예외 — DeviceRoutes.kt)
 //   · 되돌리기: 표의 해당 줄을 edge로 (앱은 다음에 표를 읽을 때 — 최대 1분, 앱을 다시 켜면 바로)
 import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js';
 import { ERROR_STATUS, type ErrorCode } from '@shared/errors.ts';

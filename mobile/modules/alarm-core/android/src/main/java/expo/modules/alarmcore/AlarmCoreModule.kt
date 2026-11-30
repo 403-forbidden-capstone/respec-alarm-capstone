@@ -160,6 +160,12 @@ class AlarmCoreModule : Module() {
 
     AsyncFunction("clearBriefingDevice") {
       BriefingCredential.clear(context)
+      DeviceRoutes.clear(context)
+    }
+
+    // 기기 길의 서버 전환 스위치 — 앱이 server_routes 답을 넘겨 줌 (null = 지움, 전부 Edge)
+    AsyncFunction("setDeviceRoutes") { json: String? ->
+      DeviceRoutes.save(context, json)
     }
   }
 }

@@ -15,7 +15,7 @@ import java.net.URL
 
 // 백그라운드 기상 브리핑 갱신 작업 (#515) — 앱이 꺼져 있어도 기상 알람의 브리핑(대본 문장 · 3 · 4단계 Gemini 음성)을 다시 받아 저장
 //   앱 prepareBriefings와 같은 일: alarm-briefing-device에 { alarm_id, have(폰에 있는 음성 열쇠) } → 응답을 VoiceBriefing.save에 그대로
-//   대본은 입력이 같으면 서버 캐시(wake_scripts), 음성은 열쇠가 같으면 안 만듦 — 같은 날 여러 번 돌아도 Gemini 호출이 늘지 않음
+//   대본은 입력이 같으면 서버 캐시(wake_scripts), 음성은 열쇠가 같으면 안 만듦 — 같은 날 여러 번 돌아도 Gemini 호출이 늘지 않음 (우리 서버가 담당인데 늦거나 실패해 Edge로 넘기면 음성을 두 번 만들 수 있음)
 //   저장된 브리핑은 새 응답을 다 받았을 때만 바뀜. 실패(인터넷 · 서버 · 키 만료 · 정리 지연)면 그대로 두고 기상 5분 전까지만 다시 시도
 //   알람이 울리는 순간에는 이 작업이 아니라 저장된 파일만 씀 (네트워크 · Gemini 없음)
 class BriefingRefreshWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
@@ -36,10 +36,13 @@ class BriefingRefreshWorker(context: Context, params: WorkerParameters) : Worker
     // 키가 없으면(로그아웃 · 아직 발급 전) 안 함 — 앱을 열 때 맞추기가 받음
     val credential = BriefingCredential.load(applicationContext) ?: return Result.success()
 
-    val (status, body) = try {
-      post(credential, id)
-    } catch (e: IOException) {
-      null to null
+    // 서버 전환 스위치를 따름 — 우리 서버가 담당이면 먼저 부르고, 못 쓰면 Edge (DeviceRoutes)
+    val (status, body) = DeviceRoutes.call(applicationContext, credential, credential.url, { reply: Pair<Int?, String?> -> DeviceUploadRules.serverUnusable(reply.first) }) { url ->
+      try {
+        if (isStopped) null to null else post(url, credential, id)
+      } catch (e: IOException) {
+        null to null
+      }
     }
     val deadline = BriefingRules.refreshDeadline(alarm.atMillis)
     // 응답을 기다리는 사이 알람이 지워졌거나(삭제 · 끔 · 로그아웃) 작업이 취소됐으면 쓰지 않음 — 지운 알람 폴더에 브리핑이 다시 생기지 않게
@@ -70,12 +73,12 @@ class BriefingRefreshWorker(context: Context, params: WorkerParameters) : Worker
     return if (BriefingRules.shouldRetry(runAttemptCount, now, backoff, deadline)) Result.retry() else Result.success()
   }
 
-  private fun post(c: BriefingCredential.Credential, alarmId: String): Pair<Int, String?> {
+  private fun post(url: String, c: BriefingCredential.Credential, alarmId: String): Pair<Int?, String?> {
     val payload = JSONObject()
       .put("alarm_id", alarmId)
       .put("have", org.json.JSONArray(VoiceBriefing.hashes(applicationContext, alarmId)))
       .toString()
-    val conn = (URL(c.url).openConnection() as HttpURLConnection).apply {
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
       requestMethod = "POST"
       connectTimeout = CONNECT_TIMEOUT_MS
       readTimeout = READ_TIMEOUT_MS

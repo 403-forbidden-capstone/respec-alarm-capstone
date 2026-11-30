@@ -17,6 +17,7 @@ import type {
   AlarmEvent,
   BriefingDeviceInfo,
   BriefingDeviceKey,
+  DeviceRoutes,
   RingingAlarm,
   RingPackage,
   ScheduleOutcome,
@@ -69,6 +70,8 @@ const nativeModule =
 export const isAvailable = nativeModule != null;
 /** 이 APK가 백그라운드 브리핑 갱신(#515)을 할 수 있는지 — 기기 키 함수가 든 네이티브 모듈. 예전 APK면 false (앱을 열 때만 받음) */
 export const canRefreshBriefingInBackground = nativeModule?.setBriefingDevice != null;
+/** 이 APK의 기기 길이 서버 전환 스위치를 따를 수 있는지. 예전 APK면 false (네이티브는 늘 Edge) */
+export const canRouteDeviceCalls = nativeModule?.setDeviceRoutes != null;
 
 function chooseBackend(): AlarmBackend {
   if (nativeModule) return createNativeBackend(nativeModule);
@@ -237,6 +240,11 @@ export async function getBriefingDevice(): Promise<BriefingDeviceInfo | null> {
 
 export async function clearBriefingDevice(): Promise<void> {
   await backend.clearBriefingDevice();
+}
+
+/** 기기 길의 서버 전환 스위치 저장 (null = 지움 — 네이티브는 Edge로) */
+export async function setDeviceRoutes(value: DeviceRoutes | null): Promise<void> {
+  await backend.setDeviceRoutes(value);
 }
 
 // --- 개발 화면(dev/alarm-test) AI 음성 시험 — 네이티브만 (웹 · 메모리 대체는 소리가 없어 지원 안 함) ---
