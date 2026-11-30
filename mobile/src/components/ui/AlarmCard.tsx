@@ -101,7 +101,7 @@ export function AlarmCard({
           </View>
         ) : null}
         {hero && together ? (
-          <View style={styles.together}>
+          <View style={[styles.together, !steps && styles.togetherTight]}>
             <View style={styles.faces}>
               {together.faces.map((n, i) => (
                 <View key={`${i}-${n}`} style={[styles.face, i > 0 && styles.faceNext]}>
@@ -186,6 +186,7 @@ const styles = StyleSheet.create({
   stepDot: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5, borderColor: colors.faint, backgroundColor: colors.card },
   stepBar: { flex: 1, height: 1.5, backgroundColor: colors.line, marginHorizontal: 4 },
   together: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.glassLine },
+  togetherTight: { borderTopWidth: 0, paddingTop: 0, marginTop: 6 }, // 점 줄이 없는 홈 다음 알람 — 큰 시각 바로 아래로 붙임
   faces: { flexDirection: 'row' },
   face: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   faceNext: { marginLeft: -6 },

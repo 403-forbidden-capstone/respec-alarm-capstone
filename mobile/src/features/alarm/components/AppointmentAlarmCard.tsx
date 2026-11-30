@@ -20,12 +20,13 @@ type Props = {
   ahead?: boolean; // 앞으로 회차가 폰에 미리 걸려 있음 — 작은 글자 한 줄
   variant?: 'full' | 'flow' | 'compact'; // 홈 다음 알람은 flow, 알람 목록은 compact (components/ui AlarmCard)
   together?: { faces: string[]; line: string } | null; // flow — 같이 준비하는 그룹 줄 (홈이 읽어서 넘김)
+  noSteps?: boolean; // flow — 점 줄을 그리지 않음 (홈 위 현황 카드가 같은 약속의 점 줄을 보일 때)
   onEditStandalone?: () => void; // 일정 없는 알람 카드를 누름 — 고치기 시트는 화면이 띄움 (H02). 없으면 눌러도 안 열림
 };
 
 // 일정 하나의 알람 카드 (홈 · 알람 목록) — 카드를 누르면 알람 설정(H03)
 // 일정 없는 알람(실데이터, D46)은 이동 · 준비 줄이 없고, 누르면 알람 설정(H03) 대신 화면이 준 고치기 시트(onEditStandalone)
-export function AppointmentAlarmCard({ appointment: a, current, onToggle, highlight, showDate = true, nextOccurrence, repeatSummary, ahead, variant, together, onEditStandalone }: Props) {
+export function AppointmentAlarmCard({ appointment: a, current, onToggle, highlight, showDate = true, nextOccurrence, repeatSummary, ahead, variant, together, noSteps, onEditStandalone }: Props) {
   const list = ringingKinds(a.alarms);
   // 큰 시각 = 앞으로 울릴 첫 알람 (홈 "다음 알람"과 같은 것을 가리키게). 다 지났으면 지남으로, 다 껐으면 첫 알람
   const { alarm: first, passed } = pickCardAlarm(a.alarms, current);
@@ -46,7 +47,7 @@ export function AppointmentAlarmCard({ appointment: a, current, onToggle, highli
       enabled={a.enabled}
       variant={variant}
       // 일정 없는 알람은 at이 알람 시각이라 '일정' 점을 안 붙임
-      steps={[...list.map((x) => ({ label: KIND_LABEL[x.kind], time: formatTime(x.at) })), ...(a.standalone ? [] : [{ label: '일정', time: formatTime(a.at) }])]}
+      steps={noSteps ? undefined : [...list.map((x) => ({ label: KIND_LABEL[x.kind], time: formatTime(x.at) })), ...(a.standalone ? [] : [{ label: '일정', time: formatTime(a.at) }])]}
       activeStep={Math.max(0, list.indexOf(first))}
       together={together}
       onToggle={onToggle}

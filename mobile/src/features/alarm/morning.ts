@@ -1,5 +1,5 @@
 // 기상 후 아침 흐름 (이슈 #230 PR 1b) — H08 "오늘 첫 일정" 한 줄과 홈 아침 카드가 같이 쓰는 순수 계산
-//   데이터를 읽지 않고 값만 받음 (시험: __tests__/morning.test.ts). 읽는 곳은 api.ts getMorningPlan · checkDepartNow
+//   데이터를 읽지 않고 값만 받음 (시험: __tests__/morning.test.ts). 읽는 곳은 api.ts getMorningPlan
 //   여유 · 상태 계산은 서버 알림 문구와 같은 공용 함수(@shared/calc/depart.ts, 7장 7.5.2)
 import { departNow, type DepartStatus } from '@shared/calc/depart.ts';
 import { hasEarlierWake } from '@shared/calc/wake.ts';
@@ -46,7 +46,7 @@ export function pickMorningSource<T extends Pick<MorningSource, 'appointmentId' 
   return [...withWake].sort((x, y) => x.at.getTime() - y.at.getTime()).find((x) => !hasEarlierWake(x.at, wakes, x.appointmentId)) ?? null;
 }
 
-export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | null): MorningPlan | null {
+export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | null, prepareStartedAt: Date | null = null): MorningPlan | null {
   const wake = wakeAlarmOf(source);
   if (!wake) return null;
   const when = (kind: AlarmTime['kind']) => source.alarms.find((x) => x.kind === kind && x.enabled)?.at ?? null;
@@ -63,6 +63,7 @@ export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | nul
     travelMinutes: source.travelMinutes,
     travelSource: source.travelSource,
     wakeConfirmedAt,
+    prepareStartedAt,
     departedAt: source.departedAt,
     arrivedAt: source.arrivedAt,
   };

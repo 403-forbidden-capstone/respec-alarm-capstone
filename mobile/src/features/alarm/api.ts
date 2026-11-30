@@ -32,7 +32,6 @@ import {
   type AppointmentDetail,
   type AppointmentDraft,
   type AppointmentPatch,
-  type DepartCheck,
   type EditScope,
   type Estimate,
   type PlacePendingDraft,
@@ -71,7 +70,7 @@ import { filterPlaces } from './places';
 import * as real from './real';
 import { getNearestPreviewRing, getPreviewRing, isPreviewAlarmId, nextPreviewAlarm, parsePreviewAlarmId } from './ringPreview';
 import { repeatLabel, repeatToRrule, rruleToRepeat } from './repeat';
-import { pickMorningSource, toDepartCheck, toMorningPlan, morningDay, wakeAlarmOf, type MorningSource } from './morning';
+import { pickMorningSource, toMorningPlan, morningDay, wakeAlarmOf, type MorningSource } from './morning';
 import { ringNotice } from './notice';
 import { changedAlarms, CONFIRM_MOVE_MINUTES, draftAt, initialTime, ringingKinds } from './schedule';
 import type { StandaloneInput } from './request';
@@ -189,16 +188,6 @@ export async function getMorningPlan(): Promise<MorningPlan | null> {
   const source = pickMorningSource(sources);
   const wake = source ? wakeAlarmOf(source) : undefined;
   return source && wake ? toMorningPlan(source, db.wakeConfirmations[wake.id]?.at ?? null) : null;
-}
-
-// 지금 나가면 (H01 아침 카드 [다시 확인]) — 도착 = 지금 + 이동, 여유 · 상태는 서버와 같은 departNow. 저장하지 않음
-//   실데이터는 alarm-suggest 미리 보기로 이동시간을 새로 구함 (realPlan.ts). 가짜 모드는 일정에 적힌 이동분
-export async function checkDepartNow(appointmentId: string): Promise<DepartCheck> {
-  if (!isMock()) return real.checkDepartNow(appointmentId);
-  const a = find(appointmentId);
-  if (!a) throw new UserError('일정을 찾을 수 없어요');
-  const view = toAppointment(a);
-  return toDepartCheck({ appointmentAt: view.at, travelMinutes: view.travelMinutes, source: view.travelSource, now: now() });
 }
 
 // 새 일정(H05) 알람 강도 미리 보기 — 알람 설정(H03)의 강도와 같은 입력(최근 4주 지각 · 잠귀 · 기본 말소리)
