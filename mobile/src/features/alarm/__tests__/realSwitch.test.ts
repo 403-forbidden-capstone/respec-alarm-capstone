@@ -47,7 +47,6 @@ jest.mock('../real', () => {
     'promptWake',
     'confirmWake',
     'getMorningPlan',
-    'checkDepartNow',
   ];
   return Object.fromEntries(names.map((name) => [name, (...args: unknown[]) => mockReal(name, ...args)]));
 });
@@ -117,7 +116,6 @@ describe('실데이터 모드: 알람 api 전부가 real.ts로 넘어감', () =>
     ['promptWake', () => api.promptWake('a1', at), 'promptWake', []],
     ['confirmWake', () => api.confirmWake('a1', 'self', at), 'confirmWake', ['a1', 'self']], // 판정 시각(가짜 시나리오 시각)은 실데이터에서 안 씀
     ['getMorningPlan', () => api.getMorningPlan(), 'getMorningPlan', []],
-    ['checkDepartNow', () => api.checkDepartNow('a1'), 'checkDepartNow', ['a1']],
     ['createStandaloneAlarm', () => api.createStandaloneAlarm({ at, level: 1 }), 'saveStandaloneAlarm', [{ at, level: 1 }]],
     ['updateStandaloneAlarm', () => api.updateStandaloneAlarm('s1', { enabled: false }), 'saveStandaloneAlarm', [{ enabled: false, alarmId: 's1' }]],
     ['editStandaloneAlarm', () => api.editStandaloneAlarm('s1', { at, level: 2 }), 'replaceStandaloneAlarm', ['s1', { at, level: 2 }]],
@@ -154,7 +152,6 @@ describe('실데이터 모드: 알람 api 전부가 real.ts로 넘어감', () =>
     await api.getSnooze();
     await api.getWakeInProgress();
     await api.getMorningPlan();
-    await api.checkDepartNow('a1');
     await expect(api.recheckRecentWakes()).resolves.toEqual([]); // 가짜 모드는 시연 버튼으로 넘기므로 다시 판정하지 않음
     expect(mockReal).not.toHaveBeenCalled();
   });

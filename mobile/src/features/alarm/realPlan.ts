@@ -171,21 +171,6 @@ async function readDetail(id: string) {
   return detail;
 }
 
-// 지금 나가면 (홈 아침 카드 [다시 확인], 이슈 #230) — 저장된 약속으로 alarm-suggest 미리 보기를 불러 이동시간만 새로 구함 (저장 안 함)
-//   도착 = 지금 + 이동, 여유 · 상태는 departNow (morning.ts toDepartCheck). 출발 시각이 지나 서버가 UNPROCESSABLE을 줘도 suggest()가 계산 결과(details.suggestion)를 꺼내 줌
-//   카카오 응답은 앱 메모리에도 담지 않음(D5): 이동분(숫자)만 꺼내 쓰고, 같은 요청이 동시에 겹치면 한 번만(suggest) — 결과를 기억해 두지는 않음
-export async function checkDepartNow(appointmentId: string): Promise<DepartCheck> {
-  const s = await suggest({ appointment_id: appointmentId });
-  const minutes = s.travel.minutes;
-  if (minutes == null) throw new UserError('이동시간을 구하지 못했어요. 알람 설정에서 예상 이동을 직접 입력해 주세요');
-  return toDepartCheck({
-    appointmentAt: parseDbTime(s.appointment_at),
-    travelMinutes: minutes,
-    source: s.travel.source ? TRAVEL_SOURCE_LABEL[s.travel.source] : '',
-    now: now(),
-  });
-}
-
 // ---------------------------------------------------------------------------
 // 저장 (alarm-commit)
 // ---------------------------------------------------------------------------

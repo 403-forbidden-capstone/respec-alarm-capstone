@@ -18,6 +18,7 @@ import {
 } from '@/components/ui';
 import { cancelSnooze, getAppointment, listAppointments, getAutoWake, getDaySchedule, getEarlyWake, getMorningPlan, getNextAlarm, getSnooze, getWakeInProgress } from '@/features/alarm/api';
 import { AutoWakeCard } from '@/features/alarm/components/AutoWakeCard';
+import { dayProgressOf } from '@/features/alarm/progress';
 import { EarlyWakeCard } from '@/features/alarm/components/EarlyWakeCard';
 import { getGroupSummary, listGroups } from '@/features/social/api';
 import { ProposalCards } from '@/features/social/components/ProposalCards';
@@ -29,7 +30,6 @@ import { TripCard } from '@/features/alarm/components/TripCard';
 import { ScheduleList } from '@/features/alarm/components/ScheduleList';
 import { TextLink } from '@/features/alarm/components/TextLink';
 import { useAppointmentToggle } from '@/features/alarm/hooks/useAppointmentToggle';
-import { useDepartCheck } from '@/features/alarm/hooks/useDepartCheck';
 import { useNow } from '@/features/alarm/hooks/useNow';
 import { useStandaloneAlarmEdit } from '@/features/alarm/hooks/useStandaloneAlarmSave';
 import { useWakeCardRefresh } from '@/features/alarm/hooks/useWakeCardRefresh';
@@ -168,7 +168,6 @@ export default function HomeScreen() {
   const { run } = useAction(); // 루틴 단계 · 준비물 체크는 한 번에 하나씩, 실패하면 토스트 (실데이터는 네트워크 오류가 있음)
   const permissions = usePermissions(); // 홈 빨간 줄 — 알림 · 전체화면 알림이 꺼짐, 폰에 못 건 알람
   const failedAlarms = useFailedAlarmCount();
-  const depart = useDepartCheck(data?.morning?.appointmentId); // 아침 카드 [다시 확인]
   const scrollRef = useRef<ScrollView>(null); // 오른쪽 위 [기록] → 맨 아래 나의 기록으로
   const recordsY = useRef(0);
   const [earlyDoneAt, setEarlyDoneAt] = useState<Date | null>(null); // [먼저 깼어요]를 누른 시각 — 그 자리에 기록 한 줄
@@ -236,6 +235,8 @@ export default function HomeScreen() {
   }
 
   const snoozed = snooze != null && snooze.at.getTime() > current.getTime();
+  // 위 현황 카드(아침 · 이동)가 보이고 다음 알람과 같은 약속이면 다음 알람 카드는 점 줄을 안 보임 (현황 카드가 그 줄을 가짐)
+  const statusAppointmentId = morning && (morningCardVisible(morning, current) || tripCardOf(morning, current)) ? morning.appointmentId : null;
   const permissionSummary = bannerSummary(bannerLines(permissions.snapshot, { failedCount: failedAlarms, hasAlarm: next != null }));
 
   // 설정 — 홈 위 오른쪽 모서리의 둥근 유리 버튼 (D90 기본안 A). 해 · 달 그림은 인사말 옆에 있어 안 겹침 (SkyBackdrop sunAt · moonAt). 실데이터를 쓸 수 있을 때만 (아니면 _layout에서 settings가 빠져 막다른 길)
@@ -273,20 +274,21 @@ export default function HomeScreen() {
 
       {permissionSummary ? <PermissionBanner text={permissionSummary} onPress={() => router.push('/ring-check')} /> : null}
       {/* 아침 카드 자리 — 인사 바로 아래. 다른 줄(알림 · 제안 등)은 이 위에 끼워 넣음 */}
-      {morning && morningCardVisible(morning, current) ? (
-        <MorningCard
-          plan={morning}
-          current={current}
-          check={depart.check}
-          busy={depart.busy}
-          onRecheck={depart.recheck}
-          onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })}
-        />
-      ) : null}
-      {/* 출발한 뒤 — 아침 카드 자리에 '이동 중 · 도착 예정', 도착하면 '도착했어요' (약속 + 60분까지) */}
+      {/* 현황 카드 — 아침 카드(출발 전) · 이동 카드(출발 뒤, 약속 + 60분까지). 아래 점 줄이 오늘 진행을 보임 */}
       {(() => {
+        const progress = dayProgressOf(morning, current);
         const trip = tripCardOf(morning, current);
-        return trip && morning ? <TripCard view={trip} onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })} /> : null;
+        if (morning && morningCardVisible(morning, current))
+          return (
+            <MorningCard
+              plan={morning}
+              current={current}
+              progress={progress}
+              onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })}
+            />
+          );
+        if (trip && morning) return <TripCard view={trip} progress={progress} onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: morning.appointmentId } })} />;
+        return null;
       })()}
       {/* 위치로 잡은 출발 · 도착 — 출발하면 아침 카드가 빠지고 이 줄이 그 자리를 이음 */}
       <DetectionRows reloadOn={data} onChanged={reload} />
@@ -331,7 +333,7 @@ export default function HomeScreen() {
 
       <SectionHeader title="다음 알람" right={next ? formatRelative(current, next.alarm.at) : undefined} />
       {next ? (
-        <AppointmentAlarmCard appointment={next.appointment} current={current} onToggle={(on) => toggleAppointment(next.appointment, on)} onEditStandalone={() => edit.open(next.appointment)} variant="flow" together={together} />
+        <AppointmentAlarmCard appointment={next.appointment} current={current} onToggle={(on) => toggleAppointment(next.appointment, on)} onEditStandalone={() => edit.open(next.appointment)} variant="flow" together={together} noSteps={statusAppointmentId === next.appointment.id} />
       ) : (
         <EmptyState
           title="예정된 알람이 없어요"

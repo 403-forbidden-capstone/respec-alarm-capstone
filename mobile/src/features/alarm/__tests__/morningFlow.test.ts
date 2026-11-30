@@ -5,7 +5,7 @@ import { formatTime } from '@/lib/format';
 import { buildServerPackages, type SyncRow } from '@/lib/alarmSync/reconcile';
 import { db, kst } from '@/mocks/data';
 
-import { checkDepartNow, confirmWake, dismissRing, getMorningPlan, getRing, startRing } from '../api';
+import { confirmWake, dismissRing, getMorningPlan, getRing, startRing } from '../api';
 import { morningCardView, morningCardVisible, upcomingNotices } from '../morning';
 
 // 하루 재생 (이슈 #230 PR 1b) — 서버 supabase/functions/_shared/morning-flow.test.ts와 같은 하루(10시 수업 · 이동 50분 · 여유 10분: 기상 8:00 · 준비 8:30 · 출발 9:00 · 도착 목표 9:50)를
@@ -99,30 +99,6 @@ describe('getMorningPlan (가짜 데이터)', () => {
   });
 });
 
-describe('checkDepartNow (가짜 데이터)', () => {
-  it('일정에 적힌 이동분으로: 지금 + 이동 = 도착, 여유 · 상태는 departNow', async () => {
-    clock('8:30');
-    const check = await checkDepartNow('a1');
-    expect([formatTime(check.arriveAt), check.travelMinutes, check.source, check.slackMinutes, check.status, formatTime(check.checkedAt)]).toEqual([
-      '오전 9:20',
-      50,
-      '길찾기 + 내 실측 3회',
-      40,
-      'COMFORT',
-      '오전 8:30',
-    ]);
-    clock('9:20');
-    expect(await checkDepartNow('a1')).toMatchObject({ slackMinutes: -10, status: 'LATE_RISK' });
-  });
-
-  it('직접 입력한 이동분이 있으면 그 값 · 출처 "직접 입력", 없는 일정은 UserError', async () => {
-    clock('8:30');
-    db.appointments.find((a) => a.id === 'a1')!.manual = { travelMinutes: 70 };
-    expect(await checkDepartNow('a1')).toMatchObject({ travelMinutes: 70, source: '직접 입력', slackMinutes: 20 });
-    await expect(checkDepartNow('없는 일정')).rejects.toMatchObject({ name: 'UserError' });
-  });
-});
-
 describe('하루 재생: 폰 알림 → 기상 해제 → 기상 확정(H08) → 오늘 첫 일정 → 홈 아침 카드 → 지금 나가면 → 출발', () => {
   it('폰이 띄우는 알림 글자와 H07 미리 보기 머리글이 같음 (서버 하루 재생과 같은 글자)', async () => {
     const lesson = { title: '팀 주간회의', appointment_at: kst(22, 600).toISOString(), dest_name: '세종대학교' };
@@ -172,11 +148,6 @@ describe('하루 재생: 폰 알림 → 기상 해제 → 기상 확정(H08) →
       statusLabel: '여유',
       travelLine: '이동 50분 · 길찾기 + 내 실측 3회',
     });
-
-    // [다시 확인] — 9:00 출발 시각 직전
-    clock('8:59');
-    const check = await checkDepartNow('a1');
-    expect(morningCardView(plan, check, mockNow!)).toMatchObject({ nowLine: '지금 나가면 오전 9:49 도착 · 여유 11분', status: 'COMFORT', travelLine: '이동 50분 · 길찾기 + 내 실측 3회 · 오전 8:59 확인' });
 
     // 출발 기록(원탭 · 위치)이 들어오면 카드는 사라짐
     db.me.departAt = at('9:02');

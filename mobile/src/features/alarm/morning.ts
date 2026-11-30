@@ -46,7 +46,7 @@ export function pickMorningSource<T extends Pick<MorningSource, 'appointmentId' 
   return [...withWake].sort((x, y) => x.at.getTime() - y.at.getTime()).find((x) => !hasEarlierWake(x.at, wakes, x.appointmentId)) ?? null;
 }
 
-export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | null): MorningPlan | null {
+export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | null, prepareStartedAt: Date | null = null): MorningPlan | null {
   const wake = wakeAlarmOf(source);
   if (!wake) return null;
   const when = (kind: AlarmTime['kind']) => source.alarms.find((x) => x.kind === kind && x.enabled)?.at ?? null;
@@ -63,6 +63,7 @@ export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | nul
     travelMinutes: source.travelMinutes,
     travelSource: source.travelSource,
     wakeConfirmedAt,
+    prepareStartedAt,
     departedAt: source.departedAt,
     arrivedAt: source.arrivedAt,
   };

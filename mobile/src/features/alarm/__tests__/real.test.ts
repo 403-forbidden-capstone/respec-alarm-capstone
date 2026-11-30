@@ -701,54 +701,6 @@ describe('오늘 첫 일정 (getMorningPlan)', () => {
   });
 });
 
-describe('지금 나가면 (checkDepartNow)', () => {
-  const ID = '00000000-0000-4000-8000-0000000000a1';
-
-  it('저장된 약속 id만으로 alarm-suggest를 부름 (저장 안 함) — 지금 + 이동 = 도착, 여유 · 상태는 departNow', async () => {
-    mockCallEdge.mockResolvedValue(suggestion({ travel: { minutes: 40, source: 'API', manual_required: false, needs_confirmation: false, note: null, auto_minutes: 40 } }));
-    const check = await real.checkDepartNow(ID);
-
-    expect(mockCallEdge).toHaveBeenCalledTimes(1);
-    expect(mockCallEdge).toHaveBeenCalledWith('alarm-suggest', { appointment_id: ID }, { retry: 1 });
-    expect(callsTo('appointments')).toEqual([]);
-    expect(mockApplyCommit).not.toHaveBeenCalled();
-    // 지금 오전 7:55 + 40분 = 오전 8:35, 약속 10:00 → 여유 85분
-    expect([formatTime(check.arriveAt), check.travelMinutes, check.source, check.slackMinutes, check.status, formatTime(check.checkedAt)]).toEqual(['오전 8:35', 40, '길찾기', 85, 'COMFORT', '오전 7:55']);
-  });
-
-  it('지금이 늦으면 빠듯 · 지각 위험, 이동 출처는 서버가 준 값의 글자', async () => {
-    mockNow = new Date(kst('09:10')); // 도착 09:10 + 50 = 10:00 → 여유 0
-    mockCallEdge.mockResolvedValue(suggestion({ travel: { minutes: 50, source: 'ESTIMATE', manual_required: false, needs_confirmation: true, note: null, auto_minutes: 50 } }));
-    expect(await real.checkDepartNow(ID)).toMatchObject({ slackMinutes: 0, status: 'TIGHT', source: '대략적인 값' });
-    mockNow = new Date(kst('09:30'));
-    expect(await real.checkDepartNow(ID)).toMatchObject({ slackMinutes: -20, status: 'LATE_RISK' });
-  });
-
-  it('출발 시각이 지나 서버가 UNPROCESSABLE(DEPARTURE_PASSED)을 줘도 details.suggestion의 이동분으로 계산', async () => {
-    mockNow = new Date(kst('09:20'));
-    const passed = suggestion({ check: { ok: false, reason: 'DEPARTURE_PASSED' }, travel: { minutes: 45, source: 'MANUAL', manual_required: false, needs_confirmation: false, note: null, auto_minutes: 50 } });
-    mockCallEdge.mockRejectedValue(new EdgeError('UNPROCESSABLE', { details: { reason: 'DEPARTURE_PASSED', suggestion: passed } }));
-    const check = await real.checkDepartNow(ID);
-    expect([formatTime(check.arriveAt), check.slackMinutes, check.status, check.source]).toEqual(['오전 10:05', -5, 'LATE_RISK', '직접 입력']);
-  });
-
-  it('이동시간을 구하지 못했으면(manual_required) 직접 입력하라는 안내 UserError, 다른 서버 오류는 그대로', async () => {
-    mockCallEdge.mockResolvedValue(suggestion({ travel: { minutes: null, source: null, manual_required: true, needs_confirmation: true, note: null, auto_minutes: null } }));
-    await expect(real.checkDepartNow(ID)).rejects.toBeInstanceOf(UserError);
-    mockCallEdge.mockReset();
-    mockCallEdge.mockRejectedValue(new EdgeError('NOT_FOUND'));
-    await expect(real.checkDepartNow(ID)).rejects.toMatchObject({ name: 'EdgeError' });
-  });
-
-  it('같은 요청이 동시에 겹치면 서버를 한 번만 부르고, 끝난 뒤 다시 누르면 새로 구함 (결과를 기억하지 않음 — D5)', async () => {
-    mockCallEdge.mockResolvedValue(suggestion());
-    await Promise.all([real.checkDepartNow(ID), real.checkDepartNow(ID)]);
-    expect(mockCallEdge).toHaveBeenCalledTimes(1);
-    await real.checkDepartNow(ID);
-    expect(mockCallEdge).toHaveBeenCalledTimes(2);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // 장소 · 계산 · 저장
 // ---------------------------------------------------------------------------

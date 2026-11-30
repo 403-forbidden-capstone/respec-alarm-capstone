@@ -29,3 +29,5 @@ export { toast, ToastHost } from './Toast';
 export type { ToastOptions } from './Toast';
 export { Toggle } from './Toggle';
 export { TopBar, TopBarButton, TopBarIconButton } from './TopBar';
+export { StepRail } from './StepRail';
+export type { RailItem, RailState } from './StepRail';
