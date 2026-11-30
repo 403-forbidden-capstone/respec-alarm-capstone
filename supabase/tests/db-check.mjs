@@ -1896,7 +1896,7 @@ const setApi = async (state, extra = {}) => {
   await q(`update public.server_health set state = $1, enabled = $2, probe_url = $3 where target = 'api'`, [state, extra.enabled ?? true, 'url' in extra ? extra.url : PROBE_URL]);
 };
 
-await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(서버 /health 주소) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 14줄 모두 edge_fallback = true', async () => {
+await check('자동 넘김 표: server_health · server_health_events는 RLS가 켜져 있고 정책이 없고 앱(anon · authenticated)은 읽기 · 쓰기가 막히고 service_role만 · 초기값 = api(확인 주소 비어 있음 — 로컬 · 시험 DB가 운영을 안 부름) · scheduler 둘 다 up · 켜짐 · 기록 없음 · server_routes 14줄 모두 edge_fallback = true', async () => {
   const bad = [];
   for (const t of ['server_health', 'server_health_events']) {
     const [x] = await q(`select c.relrowsecurity as rls, (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
@@ -1914,10 +1914,32 @@ await check('자동 넘김 표: server_health · server_health_events는 RLS가 
   const ev = await q(`select count(*)::int as n from public.server_health_events`);
   const fb = await q(`select count(*)::int as n, bool_and(edge_fallback) as all_on from public.server_routes`);
   const want = JSON.stringify([
-    { target: 'api', enabled: true, probe_url: PROBE_URL, state: 'up', recent: '', probe_id: null },
+    { target: 'api', enabled: true, probe_url: null, state: 'up', recent: '', probe_id: null },
     { target: 'scheduler', enabled: true, probe_url: null, state: 'up', recent: '', probe_id: null }]);
   return bad.length === 0 && read === true && write === true && log === true && JSON.stringify(rows) === want && ev[0].n === 0
     && fb[0].n === ROUTE_FUNCTIONS.length + ROUTE_JOBS.length && fb[0].all_on === true ? true : { bad, read, write, log, rows, ev, fb };
+});
+
+// 20261130113000: 확인 주소는 운영 설정으로만. 서버를 쓴 적 있는 DB(운영)는 주소를 지우지 않고, 새 DB만 비움
+await check('자동 넘김 확인 주소: 서버 기록(alive_at)이 있는 DB는 20261130113000이 주소 · 상태를 그대로 두고(방금 · 오래전 기록 모두), 기록이 없으면 비우고 상태를 처음으로 · 여러 번 실행해도 같음 · scheduler 줄은 안 건드림', async () => {
+  const sql = readFileSync(join(MIG_DIR, '20261130113000_server_health_probe_url_ops.sql'), 'utf8');
+  return withHealthSetup(async () => {
+    const run = async (alive) => {
+      await su();
+      await q(`update public.server_health set probe_url = case when target = 'api' then $1 else null end, state = 'down', recent = 'fff'`, [PROBE_URL]);
+      await q(`update public.server_heartbeat set alive_at = case when $1::text is null then null else now() - $1::interval end where job_name = 'wake-check'`, [alive]);
+      await q(`update public.server_heartbeat set alive_at = null where job_name <> 'wake-check'`);
+      await db.exec(sql);
+      await db.exec(sql);
+      return q(`select target, probe_url, state, recent from public.server_health order by target`);
+    };
+    const kept = JSON.stringify([{ target: 'api', probe_url: PROBE_URL, state: 'down', recent: 'fff' }, { target: 'scheduler', probe_url: null, state: 'down', recent: 'fff' }]);
+    const cleared = JSON.stringify([{ target: 'api', probe_url: null, state: 'up', recent: '' }, { target: 'scheduler', probe_url: null, state: 'down', recent: 'fff' }]);
+    const live = JSON.stringify(await run('10 seconds'));
+    const old = JSON.stringify(await run('30 days'));
+    const fresh = JSON.stringify(await run(null));
+    return live === kept && old === kept && fresh === cleared ? true : { live, old, fresh };
+  });
 });
 
 await check('자동 넘김 제약: Edge 사본 없는 줄(edge_fallback = false)은 server만 · 확인 주소는 api 줄에만, http(s) · 쿼리 · 조각 없이 · 대상 · 상태 · 관찰 모양 · 기록의 상태는 서로 달라야 함', async () => {
