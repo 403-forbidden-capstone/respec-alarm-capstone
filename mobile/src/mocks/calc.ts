@@ -61,7 +61,7 @@ export function axisLevel(a: MockAppointment, axis: IntensityAxis): Level {
 // 내 첫 알람 (팀 주간회의 기상)
 function myFirstAlarm() {
   const a1 = db.appointments.find((a) => a.id === 'a1');
-  return a1 ? alarmChain(a1)[0].at : kst(TODAY, 480);
+  return a1 ? alarmChain(a1)[0].at : kst(TODAY, 550);
 }
 
 // 그룹원의 지금 기상 줄 — 시나리오 시각(now)까지 일어난 마지막 일을 서버 get_group_wake 줄 모양으로 (친구 7장)
@@ -76,7 +76,7 @@ export function mockWakeRow(personId: string, now: Date, tripVisible = false): W
     arrived_at: tripVisible && arrived ? iso(arrived) : null,
     prepare_alarm_at: null as string | null,
     prepare_started_at: null as string | null,
-    trip_appointment_at: tripVisible && (departed || arrived) ? iso(kst(TODAY, 600)) : null, // 시나리오의 그 그룹 약속 (팀 주간회의 10:00)
+    trip_appointment_at: tripVisible && (departed || arrived) ? iso(kst(TODAY, 660)) : null, // 시나리오의 그 그룹 약속 (팀 주간회의 11:00)
   });
   if (personId === 'me') {
     const first = myFirstAlarm();

@@ -1,4 +1,4 @@
-// 목업 시나리오 데이터 — mockup.html의 고정 데이터 · initState를 옮김 (2025년 5월 22일 목요일, 10시 팀 주간회의 예시)
+// 목업 시나리오 데이터 — mockup.html의 고정 데이터 · initState를 옮김 (2025년 5월 22일 목요일, 11시 팀 주간회의 시연 기준 #690)
 // 화면은 이 폴더를 직접 읽지 않고 features/*/api.ts를 거침. 기능별로 실데이터가 붙으면 그 부분을 지움
 // 바꾼 값(알람 켜기 · 권한 등)은 앱을 다시 열 때까지만 남음
 import type { WakeSensitivity } from '@shared/calc/intensity.ts';
@@ -9,7 +9,7 @@ import type { Importance, IntensityAxis, Level, Place, RingKind, Transport, User
 import type { SuggestionStatus } from '@/features/records/types';
 import type { PermissionSet } from '@/features/social/types';
 
-// 2025년 5월 day일 한국 시각 minutes분 (600 = 오전 10:00, 음수면 전날)
+// 2025년 5월 day일 한국 시각 minutes분 (660 = 오전 11:00, 음수면 전날)
 export function kst(day: number, minutes: number) {
   return new Date(Date.UTC(2025, 4, day) + (minutes - 9 * 60) * 60_000);
 }
@@ -31,7 +31,7 @@ export const people: Record<string, MockPerson> = {
 // 가짜 장소 검색(place-search)이 거르는 목록 — 서울 대학가 12곳. 주소 · 좌표는 어림값이고 category는 카카오 category_name 모양
 //   travelMinutes = 집 기준 이동시간 (가짜 길찾기용, mockTravel). 앞의 4곳은 처음부터 있던 곳
 export const places: (Place & { travelMinutes: number })[] = [
-  { name: '세종대학교', travelMinutes: 50, address: '서울 광진구 능동로 209', lat: 37.5509, lng: 127.0736, category: '교육,학문 > 대학교' },
+  { name: '세종대학교', travelMinutes: 35, address: '서울 광진구 능동로 209', lat: 37.5509, lng: 127.0736, category: '교육,학문 > 대학교' },
   { name: '학교 도서관', travelMinutes: 45, address: '서울 광진구 능동로 209 학술정보원', lat: 37.5502, lng: 127.0742, category: '교육,학문 > 도서관' },
   { name: '강남역 2번출구', travelMinutes: 40, address: '서울 강남구 강남대로 396', lat: 37.4979, lng: 127.0276, category: '교통,수송 > 지하철,전철 > 수도권2호선' },
   { name: '홍대입구역', travelMinutes: 35, address: '서울 마포구 양화로 160', lat: 37.5572, lng: 126.9245, category: '교통,수송 > 지하철,전철 > 수도권2호선' },
@@ -94,34 +94,34 @@ export type MockMemberAlarm = {
 
 // 그룹원의 5월 22일 하루 [분, 일, 출처]
 export const timelines: Record<string, [number, string, string?][]> = {
-  sy: [[450, '알람 울림'], [452, '알람 해제'], [455, '기상 확인', '본인 응답'], [458, '준비 시작'], [520, '출발'], [588, '도착']],
-  jh: [[440, '알람 울림'], [444, '알람 해제'], [450, '기상 확인', '자동 판정'], [480, '준비 시작'], [530, '출발'], [592, '도착']],
-  js: [[520, '준비 알람'], [522, '준비 시작'], [555, '출발'], [591, '도착']], // 준성은 그 약속에 기상 알람을 직접 끈 사람 — 준비 알람(오전 8:40)부터 (11/19)
+  sy: [[510, '알람 울림'], [512, '알람 해제'], [515, '기상 확인', '본인 응답'], [518, '준비 시작'], [580, '출발'], [648, '도착']],
+  jh: [[500, '알람 울림'], [504, '알람 해제'], [510, '기상 확인', '자동 판정'], [540, '준비 시작'], [590, '출발'], [652, '도착']],
+  js: [[580, '준비 알람'], [582, '준비 시작'], [625, '출발'], [651, '도착']], // 준성은 그 약속에 기상 알람을 직접 끈 사람 — 준비 알람(오전 9:40)부터 (11/19)
 };
 
-// 웹 미리보기 시각 '이동 중 09:10' · '도착 09:50' (lib/clock)의 그룹 하루 — 한 그룹에서 4명이 서로 다른 단계로 보이게 (11/19 출발 · 도착 공유)
+// 웹 미리보기 시각 '이동 중 10:25' · '도착 10:50' (lib/clock)의 그룹 하루 — 한 그룹에서 4명이 서로 다른 단계로 보이게 (11/19 출발 · 도착 공유)
 //   그룹원은 이 장면에서 출발 · 도착 공유를 켠 것으로, 나는 F03 '출발 · 도착 공유' 스위치(기본 끔)를 켜야 보임
-//   나는 7:11 기상 · 8:55 출발(이동 50분 → 9:45 도착 예정) · 9:48 도착. 도착 시각(9:50) 장면: 나 도착 · 수연 출발 · 지형 준비 중 · 준성 울렸어요
-//   (작성자 판단 — 시연용으로 시간을 맞춤. 평소 아침(7:55) 장면의 timelines는 그대로)
-export const ME_TRIP = { wakeAt: kst(22, 431), departAt: kst(22, 535), arriveAt: kst(22, 588) };
+//   나는 9:11 기상 · 10:15 출발(이동 35분 → 10:50 도착 목표) · 10:48 도착. 이동 중(10:25) 장면: 나 이동 중 · 나머지 준비 중, 도착 시각(10:50) 장면: 나 도착 · 수연 · 준성 출발 · 지형 준비 중
+//   (작성자 판단 — 시연용으로 시간을 맞춤. 평소 아침(9:05) 장면은 timelines)
+export const ME_TRIP = { wakeAt: kst(22, 551), departAt: kst(22, 615), arriveAt: kst(22, 648) };
 export const tripTimelines: Record<string, [number, string, string?][]> = {
-  sy: [[450, '알람 울림'], [452, '알람 해제'], [455, '기상 확인', '본인 응답'], [458, '준비 시작'], [560, '출발'], [610, '도착']],
-  jh: [[440, '알람 울림'], [444, '알람 해제'], [450, '기상 확인', '자동 판정'], [480, '준비 시작']],
-  js: [[520, '준비 알람'], [522, '준비 시작'], [555, '출발']], // 기상 알람을 직접 끈 사람 — 준비 알람 8:40 · 준비 시작 8:42 · 출발 9:15
+  sy: [[510, '알람 울림'], [512, '알람 해제'], [515, '기상 확인', '본인 응답'], [518, '준비 시작'], [640, '출발'], [670, '도착']],
+  jh: [[500, '알람 울림'], [504, '알람 해제'], [510, '기상 확인', '자동 판정'], [540, '준비 시작']],
+  js: [[580, '준비 알람'], [582, '준비 시작'], [630, '출발']], // 기상 알람을 직접 끈 사람 — 준비 알람 9:40 · 준비 시작 9:42 · 출발 10:30
 };
 // 출발 · 도착 공유를 늘 켠 그룹원 — 평소 아침 장면에서도 준비 시작 체크가 보임 (나머지는 이동 중 · 도착 장면에서만 켠 것으로)
 export const TRIP_SHARERS = ['sy', 'js'];
 
 export const memberAlarms: Record<string, MockMemberAlarm[]> = {
   sy: [
-    { id: 's1', day: 22, chain: [[450, '기상'], [458, '준비'], [520, '출발']], appointmentLabel: '팀 주간회의 · 세종대학교 · 오전 10:00', levelName: '중', note: '준비 70분 · 이동 70분 · 여유 10분' },
+    { id: 's1', day: 22, chain: [[510, '기상'], [518, '준비'], [580, '출발']], appointmentLabel: '팀 주간회의 · 세종대학교 · 오전 11:00', levelName: '중', note: '준비 70분 · 이동 70분 · 여유 10분' },
     { id: 's2', day: 23, chain: [[520, '기상'], [530, '준비'], [580, '출발']], appointmentLabel: '교양 수업 · 광화문 · 오전 10:30', levelName: '약', note: '준비 60분 · 이동 40분 · 여유 10분' },
   ],
   jh: [
-    { id: 'j1', day: 22, chain: [[440, '기상'], [480, '준비'], [530, '출발']], appointmentLabel: '팀 주간회의 · 세종대학교 · 오전 10:00', levelName: '중', note: '준비 90분 · 이동 60분 · 여유 10분' },
+    { id: 'j1', day: 22, chain: [[500, '기상'], [540, '준비'], [590, '출발']], appointmentLabel: '팀 주간회의 · 세종대학교 · 오전 11:00', levelName: '중', note: '준비 90분 · 이동 60분 · 여유 10분' },
   ],
   js: [
-    { id: 'k1', day: 22, chain: [[530, '기상'], [538, '준비'], [565, '출발']], appointmentLabel: '팀 주간회의 · 세종대학교 · 오전 10:00', levelName: '강', note: '준비 35분 · 이동 25분 · 여유 10분' },
+    { id: 'k1', day: 22, chain: [[590, '기상'], [598, '준비'], [625, '출발']], appointmentLabel: '팀 주간회의 · 세종대학교 · 오전 11:00', levelName: '강', note: '준비 35분 · 이동 25분 · 여유 10분' },
   ],
 };
 
@@ -142,9 +142,10 @@ const studyOccurrence = (id: string, day: number): MockAppointment => ({
 export const db = {
   appointments: [
     {
-      id: 'a1', title: '팀 주간회의', at: kst(22, 600), place: '세종대학교', origin: '집', transport: 'TRANSIT',
-      travelMinutes: 50, travelSource: '길찾기 + 내 실측 3회', bufferMinutes: 10, beforePrepMinutes: 30, prepMinutes: 20,
-      predictedPrepMinutes: 60, importance: 'NORMAL', recurrenceRule: 'FREQ=WEEKLY;BYDAY=TH', groupId: 'cap', items: ['노트북', '회의 자료'], withWake: true,
+      // 시연 기준 (#690): 약속 11:00 − 여유 10 − 이동 35 = 출발 10:15, − 준비 65(기상 후 활동 20 + 순수 준비 45) = 기상 9:10, 준비 9:30
+      id: 'a1', title: '팀 주간회의', at: kst(22, 660), place: '세종대학교', origin: '집', transport: 'TRANSIT',
+      travelMinutes: 35, travelSource: '길찾기 + 내 실측 3회', bufferMinutes: 10, beforePrepMinutes: 20, prepMinutes: 45,
+      predictedPrepMinutes: 65, importance: 'NORMAL', recurrenceRule: 'FREQ=WEEKLY;BYDAY=TH', groupId: 'cap', items: ['노트북', '회의 자료'], withWake: true,
     },
     {
       id: 'a2', title: '저녁약속', at: kst(22, 1080), place: '강남역 2번출구', origin: '세종대학교', transport: 'TRANSIT',
@@ -153,7 +154,7 @@ export const db = {
     },
     {
       id: 'a3', title: '수업', at: kst(23, 540), place: '세종대학교', origin: '집', transport: 'TRANSIT',
-      travelMinutes: 50, travelSource: '길찾기 + 내 실측 5회', bufferMinutes: 10, beforePrepMinutes: 10, prepMinutes: 20,
+      travelMinutes: 35, travelSource: '길찾기 + 내 실측 5회', bufferMinutes: 10, beforePrepMinutes: 10, prepMinutes: 20,
       predictedPrepMinutes: 40, importance: 'NORMAL', recurrenceRule: 'FREQ=WEEKLY;BYDAY=FR', groupId: null, items: ['과제 출력물'], withWake: true,
     },
     {

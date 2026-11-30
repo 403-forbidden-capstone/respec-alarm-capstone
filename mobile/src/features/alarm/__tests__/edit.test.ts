@@ -24,7 +24,7 @@ jest.mock('../realEdit', () => ({
 jest.mock('@/lib/mode', () => ({ ...jest.requireActual<object>('@/lib/mode'), isMock: () => mockIsMock }));
 
 const SEEDS = db.appointments.map((a) => ({ ...a }));
-const ID = 'a1'; // 팀 주간회의 오전 10:00: 기상 8:00 · 준비 8:30 · 출발 9:00 · 도착 목표 9:50 (캡스톤팀 공동 약속, 내가 만듦)
+const ID = 'a1'; // 팀 주간회의 오전 11:00: 기상 9:10 · 준비 9:30 · 출발 10:15 · 도착 목표 10:50 (캡스톤팀 공동 약속, 내가 만듦)
 
 beforeEach(() => {
   mockIsMock = true;
@@ -44,54 +44,54 @@ afterEach(() => {
 const times = async (id: string) => Object.fromEntries((await getAppointment(id))!.alarms.map((x) => [x.kind, formatTime(x.at)]));
 const listed = async () => (await listAppointments({ everyOccurrence: true })).map((a) => a.id);
 
-// a1을 매일 같은 시각의 3회차 묶음으로 — 5월 22일(목) · 29일 · 6월 5일 오전 10:00
+// a1을 매일 같은 시각의 3회차 묶음으로 — 5월 22일(목) · 29일 · 6월 5일 오전 11:00
 function makeSeries() {
   const first = db.appointments.find((a) => a.id === ID)!;
   first.seriesId = 's1';
   for (const [id, week] of [['a1b', 1], ['a1c', 2]] as const) {
-    db.appointments.push({ ...first, id, at: kst(22 + 7 * week, 600), seriesId: 's1' });
+    db.appointments.push({ ...first, id, at: kst(22 + 7 * week, 660), seriesId: 's1' });
   }
 }
 
 describe('updateAppointment — 알람 다시 계산', () => {
   it('앞당기면 바로 저장하고 전 → 후를 돌려줌 (needsConfirm false)', async () => {
-    const result = await updateAppointment(ID, { at: kst(22, 570) }, 'this'); // 10:00 → 9:30
+    const result = await updateAppointment(ID, { at: kst(22, 630) }, 'this'); // 11:00 → 10:30
     expect(result.needsConfirm).toBe(false);
     expect(result.changes.map((c) => [c.kind, formatTime(c.from), formatTime(c.to)])).toEqual([
-      ['WAKE', '오전 8:00', '오전 7:30'],
-      ['PREPARE', '오전 8:30', '오전 8:00'],
-      ['DEPARTURE', '오전 9:00', '오전 8:30'],
+      ['WAKE', '오전 9:10', '오전 8:40'],
+      ['PREPARE', '오전 9:30', '오전 9:00'],
+      ['DEPARTURE', '오전 10:15', '오전 9:45'],
     ]);
-    expect(await times(ID)).toMatchObject({ WAKE: '오전 7:30', DEPARTURE: '오전 8:30' });
+    expect(await times(ID)).toMatchObject({ WAKE: '오전 8:40', DEPARTURE: '오전 9:45' });
   });
 
   it('5분 이상 늦추면 저장하지 않고 needsConfirm — confirmed로 다시 부르면 저장', async () => {
-    const patch: AppointmentPatch = { at: kst(22, 630) }; // 10:30
+    const patch: AppointmentPatch = { at: kst(22, 690) }; // 11:30
     const preview = await updateAppointment(ID, patch, 'this');
     expect(preview.needsConfirm).toBe(true);
     expect(preview.changes.map((c) => [c.kind, formatTime(c.to)])).toEqual([
-      ['WAKE', '오전 8:30'],
-      ['PREPARE', '오전 9:00'],
-      ['DEPARTURE', '오전 9:30'],
+      ['WAKE', '오전 9:40'],
+      ['PREPARE', '오전 10:00'],
+      ['DEPARTURE', '오전 10:45'],
     ]);
-    expect((await times(ID)).WAKE).toBe('오전 8:00'); // 아직 그대로
+    expect((await times(ID)).WAKE).toBe('오전 9:10'); // 아직 그대로
 
     const saved = await updateAppointment(ID, patch, 'this', { confirmed: true });
     expect(saved.needsConfirm).toBe(false);
     expect(saved.changes).toEqual(preview.changes);
-    expect((await times(ID)).WAKE).toBe('오전 8:30');
+    expect((await times(ID)).WAKE).toBe('오전 9:40');
   });
 
   it('늦춤이 5분 미만이면 묻지 않고 저장 (기존 확인 시트와 같은 기준)', async () => {
-    expect((await updateAppointment(ID, { at: kst(22, 604) }, 'this')).needsConfirm).toBe(false);
-    expect((await times(ID)).WAKE).toBe('오전 8:04');
-    expect((await updateAppointment(ID, { at: kst(22, 609) }, 'this')).needsConfirm).toBe(true); // 5분 더 늦춤 (원래 대비 9분 → 이번 호출 기준 5분)
+    expect((await updateAppointment(ID, { at: kst(22, 664) }, 'this')).needsConfirm).toBe(false);
+    expect((await times(ID)).WAKE).toBe('오전 9:14');
+    expect((await updateAppointment(ID, { at: kst(22, 669) }, 'this')).needsConfirm).toBe(true); // 5분 더 늦춤 (원래 대비 9분 → 이번 호출 기준 5분)
   });
 
   it('되돌리기 = 이전 값을 confirmed로 같은 함수에 넣음 — 늦춤이어도 묻지 않음', async () => {
     const before = await times(ID);
-    await updateAppointment(ID, { at: kst(22, 570) }, 'this');
-    const undo = await updateAppointment(ID, { at: kst(22, 600) }, 'this', { confirmed: true });
+    await updateAppointment(ID, { at: kst(22, 630) }, 'this');
+    const undo = await updateAppointment(ID, { at: kst(22, 660) }, 'this', { confirmed: true });
     expect(undo.needsConfirm).toBe(false);
     expect(await times(ID)).toEqual(before);
   });
@@ -102,14 +102,13 @@ describe('updateAppointment — 알람 다시 계산', () => {
     expect((await getAppointment(ID))!.title).toBe('주간회의 (온라인)');
   });
 
-  it('장소를 바꾸면 이동시간이 다시 계산돼 출발이 늦춰짐 (세종대 50 → 홍대입구역 35분)', async () => {
-    const result = await updateAppointment(ID, { place: '홍대입구역' }, 'this');
-    expect(result.needsConfirm).toBe(true); // 출발 9:00 → 9:15
-    expect(result.changes.find((c) => c.kind === 'DEPARTURE')).toMatchObject({ from: kst(22, 540), to: kst(22, 555) });
-    await updateAppointment(ID, { place: '홍대입구역' }, 'this', { confirmed: true });
+  it('장소를 바꾸면 이동시간이 다시 계산돼 출발이 앞당겨짐 (세종대 35 → 학교 도서관 45분)', async () => {
+    const result = await updateAppointment(ID, { place: '학교 도서관' }, 'this');
+    expect(result.needsConfirm).toBe(false); // 출발 10:15 → 10:05 (앞당김은 바로 저장)
+    expect(result.changes.find((c) => c.kind === 'DEPARTURE')).toMatchObject({ from: kst(22, 615), to: kst(22, 605) });
     const saved = (await getAppointment(ID))!;
-    expect(saved.place).toBe('홍대입구역');
-    expect(saved.travelMinutes).toBe(35);
+    expect(saved.place).toBe('학교 도서관');
+    expect(saved.travelMinutes).toBe(45);
   });
 
   it('중요도를 바꾸면 강도에 반영됨 (보통 → 매우 중요: 시각은 그대로)', async () => {
@@ -121,7 +120,7 @@ describe('updateAppointment — 알람 다시 계산', () => {
 
   it('그날 첫 일정이 바뀌면 기상 알람이 따라감 (저녁약속을 아침으로 앞당김)', async () => {
     expect((await times('a2')).WAKE).toBeUndefined();
-    await updateAppointment('a2', { at: kst(22, 480) }, 'this', { confirmed: true }); // 오전 8:00 — 팀 주간회의(10:00)보다 앞
+    await updateAppointment('a2', { at: kst(22, 480) }, 'this', { confirmed: true }); // 오전 8:00 — 팀 주간회의(11:00)보다 앞
     expect((await times('a2')).WAKE).toBeDefined();
     expect((await times(ID)).WAKE).toBeUndefined(); // 이제 팀 주간회의는 준비부터
   });
@@ -135,16 +134,16 @@ describe('updateAppointment — 알람 다시 계산', () => {
 describe('반복 scope', () => {
   it("'this'는 그 회차만, 'following'은 그 회차와 뒤 회차 (같은 간격으로 옮김)", async () => {
     makeSeries();
-    await updateAppointment('a1b', { at: kst(29, 570) }, 'this'); // 두 번째 회차만 9:30
-    expect((await times('a1b')).WAKE).toBe('오전 7:30');
-    expect((await times('a1c')).WAKE).toBe('오전 8:00');
-    expect((await times(ID)).WAKE).toBe('오전 8:00');
+    await updateAppointment('a1b', { at: kst(29, 630) }, 'this'); // 두 번째 회차만 10:30
+    expect((await times('a1b')).WAKE).toBe('오전 8:40');
+    expect((await times('a1c')).WAKE).toBe('오전 9:10');
+    expect((await times(ID)).WAKE).toBe('오전 9:10');
 
-    await updateAppointment('a1b', { at: kst(29, 540) }, 'following'); // 두 번째 회차부터 9:00 (30분 앞당김)
-    expect((await times('a1b')).WAKE).toBe('오전 7:00');
-    expect((await times('a1c')).WAKE).toBe('오전 7:30');
-    expect((await times(ID)).WAKE).toBe('오전 8:00'); // 앞 회차는 그대로
-    expect(db.appointments.find((a) => a.id === 'a1c')!.at).toEqual(kst(36, 570)); // 날짜는 유지
+    await updateAppointment('a1b', { at: kst(29, 600) }, 'following'); // 두 번째 회차부터 10:00 (30분 앞당김)
+    expect((await times('a1b')).WAKE).toBe('오전 8:10');
+    expect((await times('a1c')).WAKE).toBe('오전 8:40');
+    expect((await times(ID)).WAKE).toBe('오전 9:10'); // 앞 회차는 그대로
+    expect(db.appointments.find((a) => a.id === 'a1c')!.at).toEqual(kst(36, 630)); // 날짜는 유지
   });
 
   it('반복 요일은 following에만 반영됨', async () => {
@@ -211,7 +210,7 @@ describe('deleteAppointment · restoreAppointment', () => {
     expect((await times('a2')).WAKE).toBeDefined();
     await restoreAppointment(ID);
     expect((await times('a2')).WAKE).toBeUndefined();
-    expect((await times(ID)).WAKE).toBe('오전 8:00');
+    expect((await times(ID)).WAKE).toBe('오전 9:10');
   });
 
   it('지운 적 없는 일정을 되살려도 아무 일 없음', async () => {

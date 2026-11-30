@@ -16,7 +16,7 @@ import { defaultAlarms, type AlarmSettingsDraft, type AppointmentDraft, type Est
 
 // 실데이터 구현(real.ts)의 쿼리 · 쓰기 순서 시험 — 진짜 Supabase는 못 붙여 봤으므로 가짜 쿼리 빌더에 쿼리 모양을 기록해 확인함.
 // 행 → 화면 변환은 map.test.ts, 요청 만들기는 request.test.ts, 판정은 wake.test.ts가 맡음
-//   지금 시각(lib/clock)은 가짜 시나리오 시각 = 2025년 5월 22일 오전 7:55 (한국)
+//   지금 시각은 2025년 5월 22일 오전 7:55 (한국)로 고정 — 시연 시나리오 시각(lib/clock)이 바뀌어도 실데이터 시험은 그대로
 
 type Handler = (call: FakeCall) => FakeResult | undefined | Promise<FakeResult | undefined>;
 let mockRoutes: Record<string, Handler> = {};
@@ -35,11 +35,11 @@ jest.mock('@/lib/supabase', () => {
 });
 jest.mock('@/lib/user', () => ({ requireUserId: async () => 'user-1' }));
 
-// 지금 시각 — 기본은 가짜 시나리오 시각, 기상 확인 시험은 해제 시각 기준으로 정함
+// 지금 시각 — 기본은 오전 7:55 고정, 기상 확인 시험은 해제 시각 기준으로 정함
 let mockNow: Date | null = null;
 jest.mock('@/lib/clock', () => {
   const actual = jest.requireActual<typeof import('@/lib/clock')>('@/lib/clock');
-  return { ...actual, now: () => mockNow ?? actual.now() };
+  return { ...actual, now: () => mockNow ?? new Date('2025-05-21T22:55:00Z') };
 });
 
 const mockCallEdge = jest.fn<(name: string, body?: Record<string, unknown>, options?: unknown) => Promise<unknown>>();

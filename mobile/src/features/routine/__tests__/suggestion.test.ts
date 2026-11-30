@@ -58,7 +58,7 @@ describe('가짜 데이터 흐름', () => {
     const s = await getPendingRoutineSuggestion();
     expect(s?.title).toBe('일어나자마자 2단계');
     const draft = await getRoutine('new', undefined, s!.id);
-    expect([draft?.startMinute, draft?.sourceSuggestion]).toEqual([440, 'rs1']);
+    expect([draft?.startMinute, draft?.sourceSuggestion]).toEqual([455, 'rs1']);
     await saveRoutine(draft!);
     expect(aiDb.routineSuggestion).toBe('ACCEPTED');
     expect(await getPendingRoutineSuggestion()).toBeNull();
@@ -68,7 +68,7 @@ describe('가짜 데이터 흐름', () => {
 
   it('한 번에 받아들이기(UI 단순화) — 초안 그대로 저장, 제안은 받아들임, 두 번째는 오류', async () => {
     const saved = await acceptRoutineSuggestion('rs1');
-    expect([saved.title, saved.days, saved.startMinute, saved.id != null]).toEqual(['일어나자마자 2단계', ['월', '수', '목'], 440, true]);
+    expect([saved.title, saved.days, saved.startMinute, saved.id != null]).toEqual(['일어나자마자 2단계', ['월', '수', '목'], 455, true]);
     expect(aiDb.routineSuggestion).toBe('ACCEPTED');
     expect(await getPendingRoutineSuggestion()).toBeNull();
     await expect(acceptRoutineSuggestion('rs1')).rejects.toThrow('이미 답한 제안이에요');

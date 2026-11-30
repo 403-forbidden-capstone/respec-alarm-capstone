@@ -68,8 +68,8 @@ describe('H03 고친 값 기록 — 가짜 saveAlarmSettings와 같은 줄', () 
   it('직접 입력한 이동 · 준비 (계산하는 값은 자동 계산값이 auto)', async () => {
     const lines = await expectSame((d) => ({ ...d, travelMinutes: 40, prepareMinutes: 45 }));
     expect(lines.map((l) => [l.field, l.autoValue, l.editedValue])).toEqual([
-      ['travel_minutes', 50, 40],
-      ['prepare_minutes', 60, 45],
+      ['travel_minutes', 35, 40],
+      ['prepare_minutes', 65, 45],
     ]);
   });
 
@@ -95,7 +95,7 @@ describe('H03 고친 값 기록 — 가짜 saveAlarmSettings와 같은 줄', () 
 
   it('여러 곳을 한꺼번에 바꿔도 같은 줄 · 같은 순서', async () => {
     const preview = await previewAlarms(ID, await settingsOf());
-    const moved = moveAlarm(preview.alarms, 'DEPARTURE', kst(22, 535));
+    const moved = moveAlarm(preview.alarms, 'DEPARTURE', kst(22, 610));
     const lines = await expectSame((d) => ({
       ...d,
       bufferMinutes: 5,

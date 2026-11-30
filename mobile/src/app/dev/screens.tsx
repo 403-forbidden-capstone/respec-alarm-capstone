@@ -29,10 +29,10 @@ import { colors } from '@/theme';
 // "내 시험 데이터 지우기"는 실데이터 + 로그인 + 모드를 바꿀 수 있는 빌드(폰 출시용이 아님, D16)에서만 보임 — 내 일정 · 알람 · 기록 · AI 대화를 서버에서 지우고 폰 알람도 정리한 뒤 온보딩부터 다시 함. 계정 · 친구 · 그룹은 그대로
 // "온보딩부터 다시"는 온보딩이 흐름에 있을 때(lib/flags ONBOARDING_IN_FLOW)만 보임 — 아이디 · 집 · 기본값 · 온보딩 끝난 시각을 비워 처음 단계부터 다시 함
 const TIMES = [
-  ['morning', '아침 오전 7:55'],
+  ['morning', '아침 오전 9:05'],
   ['evening', '전날 밤 9:00'],
-  ['moving', '이동 중 오전 9:10'],
-  ['arrived', '도착 오전 9:50'],
+  ['moving', '이동 중 오전 10:25'],
+  ['arrived', '도착 오전 10:50'],
 ] as const;
 
 export default function ScreenListScreen() {

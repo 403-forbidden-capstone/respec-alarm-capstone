@@ -50,7 +50,7 @@ describe('R02 월간', () => {
 
 describe('R02 주간', () => {
   it('이번 주(5월 19일): 날짜 줄 · 지난 사흘 요약', async () => {
-    const w = await getWeek(kst(22, 475));
+    const w = await getWeek(kst(22, 545));
     expect([w.title, w.relative]).toEqual(['5월 19일 — 25일', '이번 주']);
     expect(w.strip.map((d) => `${d.weekday}${d.day}`)).toEqual(['월19', '화20', '수21', '목22', '금23', '토24', '일25']);
     expect(w.strip.map((d) => d.recorded)).toEqual([true, true, true, false, false, false, false]);
@@ -62,7 +62,7 @@ describe('R02 주간', () => {
   });
 
   it('막대에 날짜가 들어 있어 눌러서 그날 일간으로 갈 수 있음 (날짜 칩과 같은 날 · 같은 앞날 표시)', async () => {
-    const w = await getWeek(kst(22, 475));
+    const w = await getWeek(kst(22, 545));
     const bars = w.summary!.bars;
     expect(bars.map((b) => dayKey(b.date))).toEqual(['2025-05-19', '2025-05-20', '2025-05-21']);
     expect(bars.map((b) => dayKey(b.date))).toEqual(w.strip.slice(0, 3).map((d) => dayKey(d.date)));
@@ -104,7 +104,7 @@ describe('R02 주간', () => {
   });
 
   it('오늘 기상을 확인하면 이번 주 요약에 오늘이 더해짐', async () => {
-    db.me.wakeAt = kst(22, 485); // 기상 알람(오전 8:00)에서 5분 뒤
+    db.me.wakeAt = kst(22, 555); // 기상 알람(오전 9:10)에서 5분 뒤
     try {
       const w = await getWeek(kst(22, 0));
       expect(w.summary?.bars.map((b) => `${b.label}:${b.score}`)).toEqual(['월 19:76', '화 20:92', '수 21:84', '목 22:88']);
@@ -137,10 +137,10 @@ describe('R02 일간', () => {
     const d = await getDay(kst(22, 0));
     expect([d.isToday, d.isFuture, d.journalWritten]).toEqual([true, false, false]);
     expect(d.planned.map((p) => `${formatTime(p.at)} ${p.label}`)).toEqual([
-      '오전 8:00 기상 알람',
-      '오전 8:30 준비 알람',
-      '오전 9:00 출발 알람',
-      '오전 9:50 도착 목표',
+      '오전 9:10 기상 알람',
+      '오전 9:30 준비 알람',
+      '오전 10:15 출발 알람',
+      '오전 10:50 도착 목표',
     ]);
   });
 
@@ -240,36 +240,36 @@ describe('S01 알람 조정 제안 (준비 알람 당김, 안건 D111)', () => {
     db.events.length = eventCount;
   });
 
-  it('기다림: 준비 7:30 → 7:20 제안, 기상 7:20 그대로 · 출발 8:00, 더 당기는 쪽으로 30분까지 고름', async () => {
+  it('기다림: 준비 7:45 → 7:35 제안, 기상 7:35 그대로 · 출발 8:15, 더 당기는 쪽으로 30분까지 고름', async () => {
     const s = await getSuggestion('s1');
     expect(s && [suggestionPhase(s.status), s.currentPrepare && formatTime(s.currentPrepare), s.proposedPrepare && formatTime(s.proposedPrepare), formatTime(s.proposedWake)]).toEqual([
       'pending',
-      '오전 7:30',
-      '오전 7:20',
-      '오전 7:20',
+      '오전 7:45',
+      '오전 7:35',
+      '오전 7:35',
     ]);
-    expect(await times()).toEqual(['PENDING', '오전 7:20', '오전 7:30', '오전 8:00']);
+    expect(await times()).toEqual(['PENDING', '오전 7:35', '오전 7:45', '오전 8:15']);
     expect(s?.bounds).toEqual({ earlier: 30, later: 0 });
     expect(await getSuggestion('nope')).toBeNull();
   });
 
   it('제안대로 적용하면 APPLIED — 준비 알람만 10분 앞당겨지고(기상 · 출발은 그대로) 홈 카드에서 빠짐', async () => {
     await applySuggestion('s1', 10);
-    expect(await appliedTimes()).toEqual(['APPLIED', 10, '오전 7:20', '오전 7:20', '오전 8:00']);
-    expect(await times()).toEqual(['APPLIED', '오전 7:20', '오전 7:30', '오전 8:00']); // 적용 전 시각은 그대로 남음
+    expect(await appliedTimes()).toEqual(['APPLIED', 10, '오전 7:35', '오전 7:35', '오전 8:15']);
+    expect(await times()).toEqual(['APPLIED', '오전 7:35', '오전 7:45', '오전 8:15']); // 적용 전 시각은 그대로 남음
     expect(advance()).toBe(10);
     expect(await getPendingSuggestion()).toBeNull();
     expect(db.events.at(-1)?.label).toBe('알람 조정 수락 · 10분 앞당김');
   });
 
-  it('준비 전 활동(10분)을 넘게 당기면 넘친 만큼 기상도 — 15분이면 기상 · 준비 7:15, EDITED', async () => {
+  it('준비 전 활동(10분)을 넘게 당기면 넘친 만큼 기상도 — 15분이면 기상 · 준비 7:30, EDITED', async () => {
     await applySuggestion('s1', 15);
-    expect(await appliedTimes()).toEqual(['EDITED', 15, '오전 7:15', '오전 7:15', '오전 8:00']);
+    expect(await appliedTimes()).toEqual(['EDITED', 15, '오전 7:30', '오전 7:30', '오전 8:15']);
   });
 
-  it('1분 단위로 고름 — 7분이면 준비 7:23, 기상 그대로', async () => {
+  it('1분 단위로 고름 — 7분이면 준비 7:38, 기상 그대로', async () => {
     await applySuggestion('s1', 7);
-    expect(await appliedTimes()).toEqual(['EDITED', 7, '오전 7:20', '오전 7:23', '오전 8:00']);
+    expect(await appliedTimes()).toEqual(['EDITED', 7, '오전 7:35', '오전 7:38', '오전 8:15']);
     expect(db.events.at(-1)?.label).toBe('알람 조정 수락 · 7분 앞당김');
   });
 
@@ -285,7 +285,7 @@ describe('S01 알람 조정 제안 (준비 알람 당김, 안건 D111)', () => {
   it('적용한 뒤에도 바로 다시 고침 — 앞서 적용한 만큼은 걷어내고 새 값으로 (다시 고친 건 늘 EDITED)', async () => {
     await applySuggestion('s1', 10);
     await applySuggestion('s1', 7);
-    expect(await appliedTimes()).toEqual(['EDITED', 7, '오전 7:20', '오전 7:23', '오전 8:00']);
+    expect(await appliedTimes()).toEqual(['EDITED', 7, '오전 7:35', '오전 7:38', '오전 8:15']);
     expect(advance()).toBe(7); // 17이 아님
     expect(db.events.at(-1)?.label).toBe('알람 조정 수정 · 7분 앞당김');
 
@@ -293,7 +293,7 @@ describe('S01 알람 조정 제안 (준비 알람 당김, 안건 D111)', () => {
     expect((await getSuggestion('s1'))?.status).toBe('EDITED');
 
     await undoSuggestion('s1'); // 되돌리면 기다림 상태로 (D23 A) — 원래 값
-    expect(await times()).toEqual(['PENDING', '오전 7:20', '오전 7:30', '오전 8:00']);
+    expect(await times()).toEqual(['PENDING', '오전 7:35', '오전 7:45', '오전 8:15']);
     expect(advance()).toBe(0);
   });
 
@@ -303,16 +303,16 @@ describe('S01 알람 조정 제안 (준비 알람 당김, 안건 D111)', () => {
     expect(advance()).toBe(15);
   });
 
-  it('범위: 30분 일찍까지 — 끝 값은 되고(기상도 20분 당겨 7:00) 넘으면 이유와 함께 거절', async () => {
+  it('범위: 30분 일찍까지 — 끝 값은 되고(기상도 20분 당겨 7:15) 넘으면 이유와 함께 거절', async () => {
     await applySuggestion('s1', 30);
-    expect(await appliedTimes()).toEqual(['EDITED', 30, '오전 7:00', '오전 7:00', '오전 8:00']);
+    expect(await appliedTimes()).toEqual(['EDITED', 30, '오전 7:15', '오전 7:15', '오전 8:15']);
     await expect(applySuggestion('s1', 31)).rejects.toThrow('30분 일찍까지 고를 수 있어요');
   });
 
   it('되돌리면 다시 기다림 · 원래 시각, 되돌림 기록이 남음', async () => {
     await applySuggestion('s1', 15);
     await undoSuggestion('s1');
-    expect(await times()).toEqual(['PENDING', '오전 7:20', '오전 7:30', '오전 8:00']);
+    expect(await times()).toEqual(['PENDING', '오전 7:35', '오전 7:45', '오전 8:15']);
     expect(db.events.at(-1)?.label).toBe('알람 조정 되돌림');
   });
 

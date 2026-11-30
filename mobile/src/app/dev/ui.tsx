@@ -56,8 +56,8 @@ export default function UiSampleScreen() {
         <Text variant="title">좋은 아침이에요</Text>
         <Text variant="lead">약속 정보를 바탕으로 필요한 알람을 계산해요.</Text>
         <Text variant="section">오늘 일정</Text>
-        <Text variant="big">오전 8:00 기상</Text>
-        <Text variant="body">본문 14 — 준비 20분 · 이동 50분 · 여유 10분</Text>
+        <Text variant="big">오전 9:10 기상</Text>
+        <Text variant="body">본문 14 — 준비 65분 · 이동 35분 · 여유 10분</Text>
         <Text variant="small">보조 12.5 — 최근 3번의 준비가 평균 12분 더 걸렸어요.</Text>
         <Text variant="caption">설명 11.5 — 응답은 오늘의 기상 기록에 반영돼요.</Text>
       </Card>
@@ -73,19 +73,19 @@ export default function UiSampleScreen() {
             <Text variant="body" tone="sub">
               오전
             </Text>
-            <Text variant="number">8:00</Text>
+            <Text variant="number">9:10</Text>
             <Text variant="small">기상</Text>
           </View>
           <View style={styles.chain}>
             <Text variant="label" weight={600}>
-              오전 8:30 준비
+              오전 9:30 준비
             </Text>
             <Text variant="label" weight={600}>
-              오전 9:00 출발
+              오전 10:15 출발
             </Text>
           </View>
         </View>
-        <Text variant="caption">팀 주간회의 · 세종대학교 · 오전 10:00</Text>
+        <Text variant="caption">팀 주간회의 · 세종대학교 · 오전 11:00</Text>
       </Card>
 
       <SectionHeader title="이름 — 값" />
