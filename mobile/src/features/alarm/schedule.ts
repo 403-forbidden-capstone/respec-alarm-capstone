@@ -1,5 +1,7 @@
 // 알람 화면이 같이 쓰는 순수 계산 — 데이터를 읽지 않고 시각만 받음 (단위 테스트)
 //   H01 다음 알람 카드 · H02 날짜 묶음 · H03 바뀌는 알람 · H05 처음 시각 · 울릴 알람 수
+import { PAST_GRACE_MINUTES } from '@shared/calc/validate.ts';
+
 import { addDays, addMinutes, dayKey, formatDateShort, formatTime, minuteOfDay, minutesBetween, startOfDay } from '@/lib/format';
 
 import { repeatLabel, rruleToRepeat } from './repeat';
@@ -13,6 +15,16 @@ export function isEvening(t: Date) {
 }
 
 export const isPassed = (alarm: AlarmTime, current: Date) => alarm.at.getTime() < current.getTime();
+
+// 서버가 지난 알림으로 보는 끝 — 지금 + 5분 (_shared/calc/validate.ts PAST_GRACE_MINUTES, 상세설계서 8.2.1)
+const graceEnd = (current: Date) => addMinutes(current, PAST_GRACE_MINUTES).getTime();
+
+// 저장해도 켜지지 않는 알람 — 기상 · 준비 시각이 지금 + 5분보다 앞이면 서버가 꺼서 저장함 (checkAlarms). 출발이 지나면 저장 자체가 막힘
+export const tooSoon = (alarm: Pick<AlarmTime, 'kind' | 'at'>, current: Date) => (alarm.kind === 'WAKE' || alarm.kind === 'PREPARE') && alarm.at.getTime() < graceEnd(current);
+
+// 시각이 지나서 꺼진 기상 · 준비 — 사용자가 끈 것과 구분. 시각을 새로 고르면 서버가 다시 켬 (_shared/commit-core.ts resolveEnabled와 같은 기준)
+//   출발은 넣지 않음 — 서버가 지나서 끄는 종류가 아니라, 출발 0~5분 전에 끈 값을 안 보내면 사용자가 끈 출발 알람을 서버가 다시 켬 (#692 리뷰)
+export const offByPast = (alarm: AlarmTime, current: Date) => !alarm.enabled && tooSoon(alarm, current);
 
 // 울리는 알람 — 도착 목표는 울리지 않는 시각이라 뺌
 export const ringingKinds = (alarms: AlarmTime[]) => alarms.filter((x) => x.kind !== 'ARRIVE');

@@ -25,6 +25,7 @@ import {
   existingBody,
   joinBody,
   newAppointmentBody,
+  refusedKinds,
   settingsCommitBody,
   standaloneBody,
   toCreatedAppointment,
@@ -356,7 +357,13 @@ export async function saveAlarmSettings(id: string, draft: AlarmSettingsDraft): 
   const wasOn = (kind: (typeof RING_KINDS)[number]) => saved.alarms.find((x) => x.kind === kind)?.enabled;
   const kindOff = RING_KINDS.some((kind) => draft.kinds[kind] === false && wasOn(kind) === true);
   const kindOn = RING_KINDS.some((kind) => draft.kinds[kind] === true && wasOn(kind) === false);
-  return { turnedOff: kindOff && saved.enabled && !nowEnabled, turnedOn: kindOn && !saved.enabled && nowEnabled, ...followUpOf(failedIds.size) };
+  const refused = refusedKinds(draft.kinds, res.alarms);
+  return {
+    turnedOff: kindOff && saved.enabled && !nowEnabled,
+    turnedOn: kindOn && !saved.enabled && nowEnabled,
+    ...followUpOf(failedIds.size),
+    ...(refused.length ? { refused } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------

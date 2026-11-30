@@ -217,6 +217,11 @@ export function settingsCommitBody(base: Body, draft: AlarmSettingsDraft, edits:
   };
 }
 
+// H03 저장 응답에서 켜서 보냈는데 꺼진 채 저장된 종류 — 서버는 지났거나 5분 안의 기상 · 준비를 요청과 상관없이 끔 (8.2.1, _shared/commit-core.ts resolveEnabled)
+export function refusedKinds(kinds: AlarmSettingsDraft['kinds'], alarms: readonly Pick<CommitAlarm, 'alarm_type' | 'is_enabled'>[]): RingKind[] {
+  return RING_KINDS.filter((kind) => kinds[kind] === true && alarms.some((x) => x.alarm_type === kind && !x.is_enabled));
+}
+
 // 일정 없는 알람 (D46 · Q10) — 만들기는 시각 필수, 고치기는 alarm_id만 있으면 시각 없이 { levels } · { is_enabled }도 됨
 export type StandaloneInput = {
   alarmId?: string;

@@ -8,6 +8,7 @@ import {
   existingBody,
   manualTimesBody,
   newAppointmentBody,
+  refusedKinds,
   settingsCommitBody,
   standaloneBody,
   toCreatedAppointment,
@@ -223,6 +224,19 @@ describe('H03 저장 요청 (settingsCommitBody)', () => {
   it('같은 날 일정 없는 기상 알람을 합치기로 골랐을 때만 link_wake_alarm_id', () => {
     const draft = { ...same(saved()), kinds: {}, levels: { sound: null, voice: null, vibration: null }, linkWakeAlarmId: 'al-8' };
     expect(settingsCommitBody(existingBody(saved(), draft), draft, [])).toMatchObject({ appointment_id: 'appt-1', link_wake_alarm_id: 'al-8' });
+  });
+});
+
+describe('H03 저장 응답 — 켜서 보냈는데 꺼진 종류 (refusedKinds)', () => {
+  it('켜서 보낸 종류 중 꺼진 채 저장된 것만 — 끈 종류 · 보내지 않은 종류 · 켜진 채 저장된 것은 아님 (11/30: 13:25 기상을 13:24에 켜서 저장)', () => {
+    const rows = [
+      { alarm_type: 'WAKE' as const, is_enabled: false },
+      { alarm_type: 'PREPARE' as const, is_enabled: true },
+      { alarm_type: 'DEPARTURE' as const, is_enabled: false },
+    ];
+    expect(refusedKinds({ WAKE: true, PREPARE: true, DEPARTURE: false }, rows)).toEqual(['WAKE']);
+    expect(refusedKinds({}, rows)).toEqual([]);
+    expect(refusedKinds({ WAKE: true }, [])).toEqual([]); // 행이 없으면(알람 없는 일정) 거절이 아님
   });
 });
 

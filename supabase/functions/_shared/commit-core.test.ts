@@ -110,6 +110,35 @@ test('요청의 enabled가 먼저 (H03 종류별 켜기 · 끄기)', () => {
   assert.deepEqual(byType, { WAKE: true, PREPARE: false, DEPARTURE: true, ARRIVE: true });
 });
 
+test('오후 일정에 직접 고른 기상(따로 울림, #624): 지금 + 5분 뒤면 켜짐, 그보다 앞이면 요청이 켜도 꺼서 저장 · 지나서 꺼진 기상은 새 시각으로 다시 켬 (11/30 실기기: 13:22에 고른 13:25 기상)', () => {
+  // 오후 4시 일정 — 계산된 기상이 낮 12시 이후라 자동으로는 기상 없음. 기상을 직접 고르면 그 시각에 따로 울림
+  const now = kst(22, 13 * 60 + 22);
+  const at16 = (wake: number, existingAlarms: AlarmRow[] = []) => plan({ at: kst(22, 960), manualTimes: { WAKE: kst(22, wake) } }, { now, existingAlarms });
+  const wakeWrite = (p: Plan, existing: AlarmRow[] = [], enabled?: { WAKE?: boolean }) => {
+    const d = diffAlarms(p, existing, { now, enabled, replaceExisting: true });
+    return [...d.insert, ...d.update.map((u) => u.patch)].find((x) => x.alarm_type === 'WAKE');
+  };
+
+  // 저녁 기상 규칙이 직접 고른 기상을 막지 않음 — 5분 넘게 남았으면 켜짐
+  const fresh = at16(13 * 60 + 40);
+  assert.equal(fresh.withWake, false);
+  const w = wakeWrite(fresh);
+  assert.deepEqual([hm(w!.scheduled_at), w!.is_enabled, w!.time_source], ['13:40', true, 'MANUAL']);
+
+  // 꺼지는 원인은 지난 알림 규칙(8.2.1) — 3분 뒤 · 이미 지난 시각은 요청의 enabled가 켜도 꺼서 저장
+  for (const minutes of [13 * 60 + 25, 13 * 60 + 10]) {
+    const p = at16(minutes);
+    assert.ok(p.check.ok);
+    assert.equal(p.check.alarms.find((x) => x.kind === 'WAKE')?.disabledReason, 'PASSED', `${minutes}`);
+    assert.equal(wakeWrite(p, [], { WAKE: true })!.is_enabled, false, `${minutes}`);
+  }
+
+  // 지나서 꺼진 채 저장된 기상(13:25 · 꺼짐) — 요청에 켜기가 없으면 새 시각(13:40)으로 다시 켬, 끈 값을 보내면 꺼진 채
+  const savedOff = [row('WAKE', 13 * 60 + 25, { is_enabled: false, time_source: 'MANUAL' }), row('PREPARE', 895), row('DEPARTURE', 910), row('ARRIVE', 950)];
+  assert.equal(wakeWrite(at16(13 * 60 + 40, savedOff), savedOff)!.is_enabled, true);
+  assert.equal(wakeWrite(at16(13 * 60 + 40, savedOff), savedOff, { WAKE: false })!.is_enabled, false);
+});
+
 test('검증을 통과 못 한 계획은 쓰지 않음', () => {
   assert.throws(() => diffAlarms(plan({}, { now: kst(22, 545) }), [], { now: kst(22, 545), replaceExisting: true }));
 });

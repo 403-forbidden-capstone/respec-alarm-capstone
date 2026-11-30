@@ -13,11 +13,13 @@ import {
   initialTime,
   isEvening,
   needsMoveConfirm,
+  offByPast,
   parseDayParam,
   pickCardAlarm,
   seriesInfo,
   seriesLines,
   splitUpcoming,
+  tooSoon,
   upcomingAlarms,
   visibleOccurrences,
 } from '../schedule';
@@ -32,6 +34,25 @@ const chain = (enabled: Partial<Record<AlarmKind, boolean>> = {}) => [
   alarm('ARRIVE', 590),
 ];
 const appt = (id: string, at: Date) => ({ id, at }) as Appointment;
+
+describe('H03 켤 수 없는 알람 — 서버 지난 알림 규칙(지금 + 5분, 8.2.1)과 같은 기준', () => {
+  it('기상 · 준비가 지금 + 5분보다 앞이면 tooSoon — 정확히 5분 뒤는 아님, 출발 · 도착 목표는 보지 않음 (출발이 지나면 저장 자체가 막힘)', () => {
+    const at755 = kst(22, 475);
+    expect(tooSoon(alarm('WAKE', 478), at755)).toBe(true); // 3분 뒤 (13:22에 고른 13:25)
+    expect(tooSoon(alarm('PREPARE', 470), at755)).toBe(true); // 이미 지남
+    expect(tooSoon(alarm('WAKE', 480), at755)).toBe(false); // 정확히 5분 뒤
+    expect(tooSoon(alarm('DEPARTURE', 470), at755)).toBe(false);
+  });
+
+  it('offByPast = 꺼진 기상 · 준비이고 시각이 지금 + 5분보다 앞 (지나서 꺼진 것) — 켜진 알람 · 앞으로 울릴 꺼진 알람(사용자가 끔) · 출발은 아님', () => {
+    const at755 = kst(22, 475);
+    expect(offByPast(alarm('WAKE', 470, false), at755)).toBe(true);
+    expect(offByPast(alarm('WAKE', 470, true), at755)).toBe(false);
+    expect(offByPast(alarm('WAKE', 510, false), at755)).toBe(false);
+    // 출발은 서버가 지나서 끄는 종류가 아님 — 출발 3분 전에 꺼 둔 출발은 사용자가 끈 것 그대로 (끈 값을 계속 보내야 서버가 다시 켜지 않음)
+    expect(offByPast(alarm('DEPARTURE', 478, false), at755)).toBe(false);
+  });
+});
 
 describe('H01 다음 알람 카드 — 큰 시각', () => {
   it('앞으로 울릴 첫 알람 (8시 10분이면 8시 기상이 아니라 8시 30분 준비)', () => {

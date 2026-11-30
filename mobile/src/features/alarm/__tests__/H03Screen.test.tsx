@@ -5,11 +5,12 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
 import { SheetHost } from '@/components/ui';
+import { now } from '@/lib/clock';
 import { db, kst } from '@/mocks/data';
 
 import * as api from '../api';
 import { TRAVEL_CONFIRM_EDIT, TRAVEL_CONFIRM_OK, TravelConfirmNeeded } from '../travelConfirm';
-import type { AlarmSettingsDraft, StandaloneWake } from '../types';
+import type { AlarmEdits, AlarmSettingsDraft, StandaloneWake } from '../types';
 
 // H03 알람 설정 화면 — 알람 없는 일정(장소 미정 · 장소를 나중에 정함)을 열고, [알람 계산해 보기] → 미리 보기 → 저장,
 //   같은 날 일정 없는 기상 알람이 있으면 합칠지 · 따로 둘지 묻는 시트. 데이터는 가짜 모드 api 그대로, 독립 기상 알람 · 저장 · 토스트만 바꿔 봄
@@ -32,12 +33,14 @@ jest.mock('@/components/ui', () => ({ ...jest.requireActual<object>('@/component
 
 const mockWakes = jest.fn<(at: Date) => Promise<StandaloneWake[]>>();
 const mockSave = jest.fn<(id: string, draft: AlarmSettingsDraft) => ReturnType<typeof api.saveAlarmSettings>>();
+const mockPreview = jest.fn<(id: string, edits: AlarmEdits) => ReturnType<typeof api.previewAlarms>>();
 jest.mock('../api', () => {
   const actual = jest.requireActual<typeof import('../api')>('../api');
   return {
     ...actual,
     listStandaloneWakes: (at: Date) => mockWakes(at),
     saveAlarmSettings: (id: string, draft: AlarmSettingsDraft) => mockSave(id, draft),
+    previewAlarms: (id: string, edits: AlarmEdits) => mockPreview(id, edits),
   };
 });
 
@@ -48,6 +51,7 @@ jest.setTimeout(30_000); // 화면 전체를 처음 불러와 그리는 시험�
 
 const SEEDS = db.appointments.map((a) => ({ ...a }));
 const actualSave = jest.requireActual<typeof import('../api')>('../api').saveAlarmSettings;
+const actualPreview = jest.requireActual<typeof import('../api')>('../api').previewAlarms;
 const EIGHT: StandaloneWake = { id: 'al-8', at: kst(23, 480) };
 let renderer: ReactTestRenderer;
 
@@ -57,6 +61,8 @@ beforeEach(() => {
   mockWakes.mockResolvedValue([]);
   mockSave.mockReset();
   mockSave.mockImplementation((id, draft) => actualSave(id, draft));
+  mockPreview.mockReset();
+  mockPreview.mockImplementation((id, edits) => actualPreview(id, edits));
 });
 afterEach(() => {
   act(() => renderer?.unmount());
@@ -297,5 +303,107 @@ describe('H03 — 자동으로 안 생긴 기상 알람을 직접 켜기 (#624)'
     await flush();
     expect(screenText()).not.toContain('미설정');
     expect(button('저장').props.disabled).toBe(false);
+  });
+});
+
+describe('H03 — 지났거나 5분 안인 알람은 켤 수 없음 (11/30 실기기: 오후 공동 약속에 고른 기상 13:25가 꺼짐)', () => {
+  // 지금 = 가짜 모드 5월 22일 오전 7:55. a2 = 오후 6시 저녁약속(자동으로는 기상 없음)
+  // 실서버 켜짐 규칙을 미리 보기에 덧씌움 — 11/30 Edge · 서버판 둘 다 같은 결과를 확인함. 가짜 모드 미리 보기에는 이 규칙이 없음
+  //   기상 · 준비가 지금 + 5분보다 앞이면 꺼짐(PASSED, _shared/calc/validate.ts checkAlarms)
+  //   아니면 지금 상태 — 지나서 꺼진 알람은 새 시각으로 다시 켬 (_shared/commit-core.ts resolveEnabled)
+  const graceEnd = () => now().getTime() + 5 * 60_000;
+  async function serverPreview(id: string, edits: AlarmEdits) {
+    const preview = await actualPreview(id, edits);
+    const saved = await api.getAppointment(id, { withoutAlarms: true });
+    return {
+      ...preview,
+      alarms: preview.alarms.map((x) => {
+        if (x.kind === 'ARRIVE') return x;
+        const old = saved?.alarms.find((y) => y.kind === x.kind);
+        const passed = (x.kind === 'WAKE' || x.kind === 'PREPARE') && x.at.getTime() < graceEnd();
+        const wasOn = old ? old.enabled || old.at.getTime() < graceEnd() : true;
+        return { ...x, enabled: !passed && wasOn };
+      }),
+    };
+  }
+  const NOTE = '지났거나 5분 안인 알람은 켤 수 없어요';
+  const a2 = () => db.appointments.find((a) => a.id === 'a2')!;
+  const wakeToggle = () => renderer.root.findAll((n) => n.props.label === '기상 알람' && typeof n.props.onChange === 'function')[0];
+  const wakeSheet = () => renderer.root.findAll((n) => n.props.title === '기상 시각' && typeof n.props.onChange === 'function')[0];
+  const wakeTime = () =>
+    renderer.root.findAll((n) => typeof n.props.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('기상 시각') && typeof n.props.onPress === 'function')[0];
+  async function pickWake(at: Date) {
+    await act(async () => wakeTime().props.onPress());
+    await flush();
+    await act(async () => wakeSheet().props.onChange(at));
+    await flush();
+  }
+  const closeSheet = async () => {
+    await act(async () => wakeSheet().props.onClose());
+    await flush();
+  };
+
+  beforeEach(() => {
+    mockPreview.mockImplementation(serverPreview);
+  });
+  afterEach(() => {
+    db.disabledKinds.delete('a2:WAKE');
+  });
+
+  it('새 기상을 5분 안(7:58)으로 고르면 시트에서 바로 알리고, 기상 줄은 꺼짐 · "5분 안" · 켜기 막힘 + 이유 한 줄 → 8:30으로 바꾸면 따로 안 켜도 켜짐으로 저장', async () => {
+    await open('a2');
+    await act(async () => wakeToggle().props.onChange(true));
+    await flush();
+    await act(async () => wakeSheet().props.onChange(kst(22, 478)));
+    await flush();
+    expect(wakeSheet().props.error).toContain('5분');
+    await closeSheet();
+    expect(wakeToggle().props.value).toBe(false);
+    expect(wakeToggle().props.disabled).toBe(true);
+    expect(screenText()).toContain('5분 안');
+    expect(screenText()).toContain(NOTE);
+
+    await pickWake(kst(22, 510));
+    expect(wakeSheet().props.error).toBeUndefined();
+    await closeSheet();
+    expect(wakeToggle().props.value).toBe(true);
+    expect(wakeToggle().props.disabled).toBe(false);
+    expect(screenText()).not.toContain(NOTE);
+    await press('저장');
+    const draft = mockSave.mock.calls[0][1];
+    expect(draft.times.WAKE).toEqual(kst(22, 510));
+    expect(draft.kinds.WAKE).not.toBe(false);
+  });
+
+  it('지나서 꺼진 채 저장된 기상(실서버에 남은 상태: 기상 13:25 · 꺼짐)은 "지남" · 켜기 막힘, 저장 전 표시 없음 → 새 시각을 고르면 켜짐으로 보이고 끈 값을 보내지 않음', async () => {
+    Object.assign(a2(), { manual: { times: { WAKE: kst(22, 470) } } });
+    db.disabledKinds.add('a2:WAKE');
+    await open('a2');
+    expect(screenText()).toContain('지남');
+    expect(screenText()).toContain(NOTE);
+    expect(wakeToggle().props.value).toBe(false);
+    expect(wakeToggle().props.disabled).toBe(true);
+    expect(button('저장').props.disabled).toBe(true);
+
+    await pickWake(kst(22, 510));
+    await closeSheet();
+    expect(wakeToggle().props.value).toBe(true);
+    await press('저장');
+    expect(mockSave.mock.calls[0][1].kinds.WAKE).toBeUndefined(); // 지나서 꺼진 것은 사용자가 끈 것이 아님 — 서버가 새 시각으로 다시 켬
+  });
+
+  it('켜서 저장했는데 서버가 켜지 않았으면(그사이 5분 안이 됨) 이유를 알리고 켜기를 되돌림 — "저장 전"으로 남지 않음', async () => {
+    Object.assign(a2(), { manual: { times: { WAKE: kst(22, 510) } } });
+    db.disabledKinds.add('a2:WAKE'); // 사용자가 끈 8:30 기상
+    mockSave.mockResolvedValue({ turnedOff: false, turnedOn: false, refused: ['WAKE'] });
+    await open('a2');
+    expect(wakeToggle().props.disabled).toBeFalsy();
+    await act(async () => wakeToggle().props.onChange(true));
+    await flush();
+    await press('저장');
+    expect(mockSave.mock.calls[0][1].kinds.WAKE).toBe(true);
+    expect(mockToast).toHaveBeenCalledWith(expect.stringContaining('켜지 않았어요'));
+    expect(wakeToggle().props.value).toBe(false);
+    expect(button('저장').props.disabled).toBe(true);
   });
 });
