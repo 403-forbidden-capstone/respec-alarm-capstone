@@ -6,6 +6,7 @@ import {
   DEVICE_RENEW_BEFORE_MS,
   ensureBriefingDevice,
   forgetBriefingDevice,
+  prepareDeviceCalls,
   syncDeviceRoutes,
   type BriefingDeviceDeps,
   type DeviceRouteDeps,
@@ -124,13 +125,32 @@ describe('syncDeviceRoutes (기기 길의 서버 전환 스위치)', () => {
     expect(none.set).toHaveBeenCalledWith(null);
   });
 
-  it('표를 못 읽었으면 · 예전 APK면 폰의 것을 안 건드림', async () => {
+  it('표를 못 읽었으면 폰의 것을 지움 (옛 값으로 서버를 부르지 않음) · 예전 APK면 안 건드림', async () => {
     const unread = routes([], { route: async () => ({ mode: 'edge', fromTable: false }) });
-    expect(await syncDeviceRoutes('u1', unread.d)).toBe('SKIPPED');
-    expect(unread.set).not.toHaveBeenCalled();
+    expect(await syncDeviceRoutes('u1', unread.d)).toBe('CLEARED');
+    expect(unread.set).toHaveBeenCalledWith(null);
     const old = routes(['alarm-events-device'], { supported: false });
     expect(await syncDeviceRoutes('u1', old.d)).toBe('SKIPPED');
     expect(old.set).not.toHaveBeenCalled();
+  });
+});
+
+describe('prepareDeviceCalls', () => {
+  it('기기 키를 먼저, 길은 그다음 (키를 지우면 저장한 길도 지워지므로) — 키가 실패해도 길은 넘김', async () => {
+    const order: string[] = [];
+    const warn = jest.fn();
+    await prepareDeviceCalls('u1', warn, {
+      key: async () => {
+        await Promise.resolve();
+        order.push('key');
+        throw new Error('NETWORK');
+      },
+      routes: async (userId) => {
+        order.push(`routes:${userId}`);
+      },
+    });
+    expect(order).toEqual(['key', 'routes:u1']);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
 

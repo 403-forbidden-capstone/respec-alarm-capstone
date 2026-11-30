@@ -15,7 +15,7 @@ import java.net.URL
 
 // 백그라운드 기상 브리핑 갱신 작업 (#515) — 앱이 꺼져 있어도 기상 알람의 브리핑(대본 문장 · 3 · 4단계 Gemini 음성)을 다시 받아 저장
 //   앱 prepareBriefings와 같은 일: alarm-briefing-device에 { alarm_id, have(폰에 있는 음성 열쇠) } → 응답을 VoiceBriefing.save에 그대로
-//   대본은 입력이 같으면 서버 캐시(wake_scripts), 음성은 열쇠가 같으면 안 만듦 — 같은 날 여러 번 돌아도 Gemini 호출이 늘지 않음
+//   대본은 입력이 같으면 서버 캐시(wake_scripts), 음성은 열쇠가 같으면 안 만듦 — 같은 날 여러 번 돌아도 Gemini 호출이 늘지 않음 (우리 서버가 담당인데 늦거나 실패해 Edge로 넘기면 음성을 두 번 만들 수 있음)
 //   저장된 브리핑은 새 응답을 다 받았을 때만 바뀜. 실패(인터넷 · 서버 · 키 만료 · 정리 지연)면 그대로 두고 기상 5분 전까지만 다시 시도
 //   알람이 울리는 순간에는 이 작업이 아니라 저장된 파일만 씀 (네트워크 · Gemini 없음)
 class BriefingRefreshWorker(context: Context, params: WorkerParameters) : Worker(context, params) {

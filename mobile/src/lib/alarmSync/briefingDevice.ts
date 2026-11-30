@@ -87,20 +87,30 @@ const defaultRouteDeps: DeviceRouteDeps = {
 };
 
 /**
- * 기기 함수의 전환 스위치 답을 폰에 넘김 (알람을 맞출 때마다). 표를 못 읽었으면 폰의 것을 그대로 둠(저장한 지 24시간이 지나면 네이티브가 Edge로),
- * 서버 주소가 없는 빌드면 지움
+ * 기기 함수의 전환 스위치 답을 폰에 넘김 (알람을 맞출 때마다). 표를 못 읽었거나 서버 주소가 없는 빌드면 폰의 것을 지움 → 전부 Edge
+ * (앱의 callEdge와 같이 옛 값은 안 씀 — 되돌리려는데 낡은 값으로 서버를 부르지 않게)
  */
-export async function syncDeviceRoutes(userId: string, deps: DeviceRouteDeps = defaultRouteDeps): Promise<'SAVED' | 'SKIPPED'> {
+export async function syncDeviceRoutes(userId: string, deps: DeviceRouteDeps = defaultRouteDeps): Promise<'SAVED' | 'CLEARED' | 'SKIPPED'> {
   if (!deps.supported) return 'SKIPPED';
   const base = deps.serverBase();
-  if (!base) {
+  const decisions = base ? await Promise.all(DEVICE_FUNCTIONS.map((name) => deps.route(name))) : [];
+  if (!base || decisions.some((d) => !d.fromTable)) {
     await deps.set(null);
-    return 'SAVED';
+    return 'CLEARED';
   }
-  const decisions = await Promise.all(DEVICE_FUNCTIONS.map((name) => deps.route(name)));
-  if (decisions.some((d) => !d.fromTable)) return 'SKIPPED';
   await deps.set({ userId, base, server: DEVICE_FUNCTIONS.filter((_, i) => decisions[i]?.mode === 'server') });
   return 'SAVED';
+}
+
+const defaultDeviceSteps = { key: ensureBriefingDevice, routes: syncDeviceRoutes };
+
+/**
+ * 알람을 맞춘 뒤 기기 길 준비 — 기기 키 확인 → 전환 스위치 답 넘기기. 순서가 중요: 앞 계정 키를 지울 때 네이티브가 저장해 둔 길도 지우므로 길은 뒤에.
+ * 하나가 실패해도 다음 것은 함 (알람 · 브리핑 받기는 그대로)
+ */
+export async function prepareDeviceCalls(userId: string, warn: (what: string, error: unknown) => void, steps: { key: (userId: string) => Promise<unknown>; routes: (userId: string) => Promise<unknown> } = defaultDeviceSteps): Promise<void> {
+  await steps.key(userId).catch((e) => warn('기기 키를 못 받음 — 앱을 열 때만 브리핑을 받음', e));
+  await steps.routes(userId).catch((e) => warn('기기 길 스위치를 못 넘김', e));
 }
 
 /**

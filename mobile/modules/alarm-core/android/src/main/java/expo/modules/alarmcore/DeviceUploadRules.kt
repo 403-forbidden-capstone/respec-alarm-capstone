@@ -59,7 +59,7 @@ object DeviceUploadRules {
     return if (trimmed.endsWith(BRIEFING_FUNCTION)) trimmed.removeSuffix(BRIEFING_FUNCTION) + function else null
   }
 
-  // --- 서버 전환 스위치 (기기 길) — 앱 JS lib/edge.ts와 같은 규칙: 표가 server라고 한 함수는 우리 서버, 못 쓰면 Edge ---
+  // --- 서버 전환 스위치 (기기 길) — 앱 JS lib/edge.ts와 같은 방향(표가 server라고 한 함수는 우리 서버, 못 쓰면 Edge). 못 쓰는 응답의 범위는 다름(serverUnusable) ---
 
   /** 앱이 저장해 둔 서버 길 — base = 우리 서버 주소, server = 서버가 담당인 함수 이름 */
   data class ServerRoutes(val userId: String, val base: String, val server: Set<String>, val savedAtMillis: Long)
@@ -88,7 +88,10 @@ object DeviceUploadRules {
     return if ("https".equals(uri.scheme, ignoreCase = true) && !uri.host.isNullOrEmpty() && originOnly) text.trimEnd('/') else null
   }
 
-  /** 서버를 못 쓰는 응답 → Edge로 한 번 더 (연결 실패 · 시간 초과(null) · 5xx · 경로 없음 404 · 405). 401 · 400 · 429는 Edge도 같은 답이라 안 보냄 */
+  /**
+   * 서버를 못 쓰는 응답 → Edge로 한 번 더 (연결 실패 · 시간 초과(null) · 5xx · 경로 없음 404 · 405). 401 · 400 · 429는 안 보냄
+   * 앱(lib/edge.ts)보다 넓음: 쓰기에도 404 · 405 · 모든 5xx를 넘김 — 기기 기록은 같은 client_event_id라 두 곳에 가도 한 줄
+   */
   fun serverUnusable(status: Int?): Boolean = status == null || status >= 500 || status == 404 || status == 405
 
   /** 순서대로 부르고 쓸 수 있는 답이 나오면 그만 — 마지막으로 부른 답을 돌려줌 */

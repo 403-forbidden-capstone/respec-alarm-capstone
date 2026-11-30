@@ -12,7 +12,7 @@ import java.net.URL
 // 기상 알람 그룹 상태 안내 — 울림마다 한 번 서버(group-status-device)에서 그룹원 상태 문장(3 · 4단계면 그 단계 Gemini 음성도)을 받음
 //   상태 판정 · 공유 범위는 서버가 그룹 화면과 같은 규칙으로 (폰은 판단하지 않음). 기기 키 · 주소는 백그라운드 브리핑 갱신과 같은 것(BriefingCredential)
 //   메인 스레드에서 부르지 않음. 키 없음 · 연결 실패 · 시간 초과 · 오류 응답 · 안내할 그룹원 없음은 모두 null → 알람은 개인화 음성만
-//   한 번 부르면 한 번 보냄 — 다시 시도 · 폴링 없음. 몇 번 부를지는 GroupStatusRing이 정함 (회차마다 조회 1번 · 단계마다 음성 1번)
+//   한 번 부르면 한 번 받음 — 다시 시도 · 폴링 없음(우리 서버가 담당인데 못 주면 Edge로 한 번 더 — DeviceRoutes.kt). 몇 번 부를지는 GroupStatusRing이 정함 (회차마다 조회 1번 · 단계마다 음성 1번)
 internal object GroupStatusVoice {
   private const val TAG = "AlarmGroupStatus"
   private const val CONNECT_TIMEOUT_MS = 5_000
