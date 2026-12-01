@@ -123,4 +123,4 @@ export function myTrip(current: Date = clockNow()): { wakeAt: Date | null; prepa
 }
 
 // 그 줄의 화면 글자 (시험이 씀 — 화면은 social/api의 mockWakeRows로 읽음)
-export const memberState = (personId: string, now: Date): WakeState => wakeStateOf(mockWakeRow(personId, now) ?? undefined, true);
+export const memberState = (personId: string, now: Date): WakeState => wakeStateOf(mockWakeRow(personId, now) ?? undefined, true, now); // 판정 시각도 같은 now (알람 시각이 지났는지 비교)

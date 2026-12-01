@@ -26,6 +26,15 @@ const PREP_STARTED = '2026-10-19T22:25:00.000Z'; // 오전 7:25
 const DEPARTED = '2026-10-19T23:15:00.000Z'; // 오전 8:15
 const ARRIVED = '2026-10-20T00:48:00.000Z'; // 오전 9:48
 
+describe('wakeStateOf — 울림 기록이 늦을 때의 준비 · 출발 우선순위', () => {
+  it('SCHEDULED + 알람 시각 지남이어도 준비 시작 · 출발 시각이 있으면 그것이 먼저, 기상 알람 없는 날 준비 알람 예정은 그대로', () => {
+    const late = new Date('2026-10-20T03:00:00.000Z');
+    expect(wakeStateOf(row({ wake_status: 'SCHEDULED', prepare_started_at: PREP_STARTED, trip_visible: true }), true, late).stage).toBe('PREPARING');
+    expect(wakeStateOf(row({ wake_status: 'SCHEDULED', departed_at: DEPARTED, trip_visible: true }), true, late).stage).toBe('DEPARTED');
+    expect(wakeStateOf(row({ wake_status: 'NO_ALARM', wake_alarm_at: null, trip_visible: true, prepare_alarm_at: '2026-10-20T08:10:00.000Z' }), true, late).stage).toBe('PREP_SCHEDULED');
+  });
+});
+
 describe('wakeStateOf — 준비 중 · 출발 · 도착 (11/19)', () => {
   it('도착 시각이 있으면 도착이 먼저', () => {
     expect(wakeStateOf(row({ departed_at: DEPARTED, arrived_at: ARRIVED, trip_visible: true }), true)).toEqual({ stage: 'ARRIVED', text: '도착 · 오전 9:48', dot: 'ok', woke: true });

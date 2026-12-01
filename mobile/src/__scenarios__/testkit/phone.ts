@@ -433,6 +433,11 @@ export class Phone {
       const p = JSON.parse(json) as Payload & { plan?: { heading?: string } };
       this.nativeLog.push(`ringNow:${p.alarmId}:${p.intensity}:${p.plan?.heading ?? ''}`);
       this.nativeLog.push(`ringAt:${p.alarmId}:${p.atMillis}`); // 알람 화면의 큰 시각
+      // 진짜 폰처럼: 정확한 알람(지금 + 1초)으로 걸고(권한이 없으면 던짐) 같은 id의 미루기 횟수는 이어받음, 그 알람이 오면 울림 — 시험은 1초를 기다리지 않고 바로 울림
+      if (!this.exactAlarms) throw new Error('정확한 알람 권한이 없어요');
+      const existing = this.store.get(p.alarmId);
+      this.store.set(p.alarmId, { ...p, ringing: false, snoozeCount: existing?.snoozeCount ?? 0, nextRingAt: this.now() + 1000, ringCount: 0, seriesIndex: 0, seriesStart: 0 });
+      this.fire(p.alarmId);
     },
     canScheduleExactAlarms: async () => this.exactAlarms,
     canUseFullScreenIntent: async () => true,

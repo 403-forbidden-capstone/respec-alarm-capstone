@@ -689,4 +689,27 @@ describe('S14 친구 깨우기 = 조용한 푸시로 기상 알람이 울림', (
       const shown = [...phone.tray.values()].filter((t) => t.origin === 'expo');
       expect(shown.map((t) => t.data)).toEqual([{ kind: 'WAKE_PING', path: '/wake', recipientUserId: ME }]);
     } });
+
+  scenario('S14 깨우기 알람')
+    .variant('이미 기상 확정된 뒤 늦게 온 푸시는 울리지도 알림도 안 띄움')
+    .given(() => startDay({ appOpen: false }))
+    .do(async () => {
+      asleep('08:55');
+      db.seed('alarm_events', [{ event_id: 9001, alarm_id: WAKE, user_id: ME, event_type: 'WAKE_CONFIRMED', event_at: new Date(clock.ms('07:40')).toISOString(), sequence_no: 1 }]);
+      await silentPing();
+    })
+    .expect({ tray: [], check: () => expect(phone.nativeLog.some((l) => l.startsWith('ringNow:'))).toBe(false) });
+
+  scenario('S14 깨우기 알람')
+    .variant('미룬 알람(1번)에 깨우기가 와도 미루기 횟수를 이어받음 — 0으로 안 돌아감')
+    .given(() => startDay({ appOpen: false }))
+    .do(async () => {
+      clock.set('07:30');
+      phone.fireDue();
+      clock.set('07:31');
+      await phone.native.snooze(10);
+      clock.set('07:35');
+      await silentPing();
+    })
+    .expect({ check: async () => expect((await phone.native.getRinging())?.snoozeCount).toBe(1) });
 });

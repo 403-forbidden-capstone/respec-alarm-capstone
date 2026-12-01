@@ -69,6 +69,25 @@ describe('wakeStateOf — 기상까지만, 화면 3단계 (D59 · 친구 7장)',
     expect(wakeStateOf(wakeRow({ wake_status: 'NO_ALARM', wake_alarm_at: null }), true)).toMatchObject({ stage: 'NO_ALARM', text: '알람 없음', dot: null });
   });
 
+  it('서버 상태가 아직 SCHEDULED여도 알람 시각이 지났으면 울림으로 봄 — 울림 기록이 늦게 올라와도 회색 취침 중 · 깨우기 없음이 안 되게', () => {
+    const alarm = new Date('2026-10-19T22:30:00.000Z').getTime(); // 오전 7:30
+    const before = new Date(alarm - 60_000);
+    const same = new Date(alarm);
+    const after = new Date(alarm + 5 * 60_000);
+    expect(wakeStateOf(wakeRow({ wake_status: 'SCHEDULED' }), true, before)).toMatchObject({ stage: 'SCHEDULED', text: '취침 중 · 오전 7:30 알람', dot: 'sleep' });
+    for (const current of [same, after]) {
+      expect(wakeStateOf(wakeRow({ wake_status: 'SCHEDULED' }), true, current)).toEqual({ stage: 'RANG', text: '알람 울림 · 기상 확인 전', dot: 'rang', woke: false });
+    }
+  });
+
+  it('SCHEDULED가 아닌 상태 · 알람 시각 없음은 그대로 (확정 · 알람 없음을 울림으로 바꾸지 않음)', () => {
+    const after = new Date('2026-10-20T01:00:00.000Z');
+    expect(wakeStateOf(wakeRow({ wake_status: 'CONFIRMED', wake_confirmed_at: '2026-10-19T22:35:00.000Z' }), true, after).stage).toBe('WOKE');
+    expect(wakeStateOf(wakeRow({ wake_status: 'RINGING' }), true, after).text).toBe('알람 울리는 중');
+    expect(wakeStateOf(wakeRow({ wake_status: 'NO_ALARM', wake_alarm_at: null }), true, after).stage).toBe('NO_ALARM');
+    expect(wakeStateOf(wakeRow({ wake_status: 'SCHEDULED', wake_alarm_at: null }), true, after).stage).toBe('SCHEDULED');
+  });
+
   it('준비 · 출발 · 도착 같은 단계는 만들지 않음', () => {
     const texts = ['CONFIRMED', 'MISSED', 'DISMISSED', 'RINGING', 'SCHEDULED', 'NO_ALARM'].map((wake_status) => wakeStateOf(wakeRow({ wake_status }), true).text);
     expect(texts.join(' ')).not.toMatch(/준비|출발|도착/);

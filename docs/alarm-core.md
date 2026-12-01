@@ -31,7 +31,7 @@ mobile/modules/alarm-core/
 | `snooze(minutes)` | 지금 울리는 알람을 `minutes`분 미룸 (SNOOZED 기록). 한도(3번) · 허용 분(5 · 10 · 15)은 코어가 검사해 `false`를 줄 수 있음 (이미 멈춤 포함) |
 | `ackRingScreen()` | (동기) 앱이 H07을 띄웠다고 네이티브 길잡이 화면에 알림 → 길잡이 화면이 닫힘 |
 | `releaseRingOverLock(dismissKeyguard)` | 알람이 끝나 H07의 잠금화면 위 설정을 되돌림. `true`(해제)면 잠금 해제도 요청해 기상 확인(H08)이 이어서 보이게 하고, `false`(미루기)면 앱을 뒤로 보냄 |
-| `ringNow(pkg)` | 예약 없이 바로 울림 (시험용). 같은 id가 있으면 덮어씀 |
+| `ringNow(pkg)` | 정확한 알람(지금 + 1초)으로 걸어 바로 울림 (친구 깨우기 · 시험용 — 백그라운드에서 소리 서비스 시작이 막히지 않게 알람 수신 경로로 울림). 같은 id가 있으면 덮어쓰되 미루기 횟수는 이어받음. 걸지 못하면 reject |
 | `canScheduleExactAlarms()` · `canUseFullScreenIntent()` | 정확한 알람 · 잠금화면 알람 화면 권한 |
 | `hasUsageAccess()` · `openUsageAccessSettings()` · `getUsageSpans(from, to)` | 사용 정보 접근 권한 확인 · 설정 열기 · 화면 사용 구간 읽기 (아래 기상 확인) |
 | `getPendingEvents()` · `markEventsUploaded(ids)` · `addAlarmEventListener(fn)` | 폰에 쌓인 울림 기록 읽기 · 올린 것 지우기 · 앱이 켜져 있을 때 새 기록 받기 (아래 울림 기록) |
