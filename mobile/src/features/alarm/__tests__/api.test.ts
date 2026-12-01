@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from '@jest/globals';
 
 import { prepareRecentLabel, prepareSourceLabel } from '@shared/calc/prepare.ts';
 
+import { setScenarioTime } from '@/lib/clock';
 import { formatTime } from '@/lib/format';
 import type { Weekday } from '@/lib/weekday';
 import { memberState } from '@/mocks/calc';
@@ -302,6 +303,18 @@ describe('H01 다음 알람 · 미루기 · 기상 확인 다시 들어가기', 
       expect(afterDepart?.appointment.id).not.toBe('a1'); // 팀 주간회의는 기상 확정 · 출발 기록으로 남은 알람이 없음
     } finally {
       db.me.departAt = null;
+    }
+  });
+
+  it('가짜 출발 · 도착 기록은 아침 약속(a1)에만 걸림 — 이동 중 · 도착 시나리오에도 같은 날 저녁약속(a2)의 준비 17:10은 다음 알람', async () => {
+    try {
+      for (const scenario of ['moving', 'arrived'] as const) {
+        setScenarioTime(scenario);
+        const next = await getNextAlarm();
+        expect([scenario, next!.appointment.id, next!.alarm.kind, formatTime(next!.alarm.at)]).toEqual([scenario, 'a2', 'PREPARE', '오후 5:10']);
+      }
+    } finally {
+      setScenarioTime('morning');
     }
   });
 
