@@ -36,6 +36,16 @@ jobs:
             -v "$PWD/services/prepare-ml/test_survey_v2.py:/tmp/test_survey_v2.py:ro" \
             --entrypoint python respec-prepare-ml:ci /tmp/test_survey_v2.py
 
+      # 진짜 .cbm 없이 가짜 모델로: 줄인 이미지가 읽기 · 데우기 · 예측 · 판 이름까지 되는지
+      # PYTHONSAFEPATH=1: 시험 파일이 있는 /tests를 맨 앞에 안 넣게 → app.py는 마운트한 레포 것이 아니라 이미지의 /app 것
+      - name: Test model load, warm-up and version name inside ARM64 image
+        run: |
+          docker run --rm --platform linux/arm64 -e CATBOOST_API_TOKEN=ci-only \
+            -e PYTHONPATH=/app:/tests -e PYTHONSAFEPATH=1 \
+            -v "$PWD/services/prepare-ml:/tests:ro" \
+            --entrypoint python respec-prepare-ml:ci /tests/test_app.py
+          docker image ls respec-prepare-ml:ci --format 'image size: {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Verify no .cbm file is bundled
         run: |
           docker run --rm --entrypoint sh respec-prepare-ml:ci -c \
@@ -78,6 +88,10 @@ jobs:
           docker run --rm --platform linux/arm64 -e CATBOOST_API_TOKEN=ci-only \
             --entrypoint python "$IMAGE" \
             -c 'from fastapi import Response; import app; assert app.LOAD_ERRORS == {}; assert app.MODELS == {}; response=Response(); result=app.health(response); assert response.status_code == 503 and result["ok"] is False'
+          docker run --rm --platform linux/arm64 -e CATBOOST_API_TOKEN=ci-only \
+            -e PYTHONPATH=/app:/tests -e PYTHONSAFEPATH=1 \
+            -v "$PWD/services/prepare-ml:/tests:ro" \
+            --entrypoint python "$IMAGE" /tests/test_app.py
 
           # 검사한 이미지 자체를 추가 빌드 없이 게시
           docker push "$IMAGE"

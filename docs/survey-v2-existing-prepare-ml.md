@@ -20,6 +20,9 @@ The original research ZIP is `prep_start_v2_research_bundle.zip` (private user a
 The new model is loaded when present and passes SHA, provenance, training
 target, 5-feature schema, and categorical column checks. If missing,
 the existing C1/W4 service remains healthy and unchanged.
+At startup it also runs one warm-up prediction; if that fails the survey model
+is left out (reason in `/models`) and `/health` stays 200. Its responses and
+`/health` `versions` carry `version` = `<model folder>@<first 8 of SHA-256>`.
 
 ## Request / response
 

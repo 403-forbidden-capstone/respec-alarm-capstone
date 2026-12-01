@@ -26,7 +26,8 @@ measure model accuracy.
 cd services/prepare-ml
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt                      # Python 3.11 이상
+pip install --no-deps -r requirements-catboost.txt   # 그림 라이브러리를 안 끌고 오게 따로
 CATBOOST_MODEL_DIR="$HOME/catboost_261027/models/v4_age_only" \
 CATBOOST_API_TOKEN=local-test-only uvicorn app:app --host 127.0.0.1 --port 8092
 ```
@@ -57,6 +58,28 @@ A successful health check requires `ok=true` and both model names.
 The image may be built without the models, but the service should not be
 considered ready without the read-only bind mount. Without both artifacts,
 `GET /health` returns HTTP 503 with `ok=false`.
+
+## 판 이름 · 데우기 · 이미지 크기 (11/30)
+
+- 판 이름 = **모델 폴더 이름 + `.cbm` SHA-256 앞 8자리**. `/predict` 응답의 `version`은 답한 파일 하나(`v4_age_only@e8def4a0`),
+  `/health`는 `versions`(모델별)와 `version`(`<폴더>@<C1>+<W4>`, 준비가 안 됐으면 `null`)
+- 모델 폴더를 판마다 따로 두면(`models/<판>/`) 폴더 이름이 그대로 판 이름이 됨. 폴더 이름은 **영문 · 숫자 · `_` · `-`만**(점 안 됨 — 서버가 다른 모양의 판 이름은 버리고, 정책 점검기는 배포를 막음). 운영에서 고르는 값은 서버 레포 `deploy/versions.env`의 `ML_MODEL`(서버 레포 `docs/runbook.md`)
+- 켤 때 모델마다 한 번 예측함. 읽기는 되는데 예측이 안 되는 파일이면 — C1 · W4는 `/health` 503, 설문 v2(선택 모델)는 목록에서 빠지기만 하고 200(이유는 `/models`의 `load_errors`)
+- 이미지에는 그림 라이브러리(matplotlib · plotly · graphviz)가 없음 — `catboost`를 `--no-deps`로 설치(`requirements-catboost.txt`). `pip check`가 이 셋을 "없음"으로 알리는 것은 정상. pandas는 catboost가 켜질 때 바로 불러와서 뺄 수 없음
+- 라이브러리 · 파이썬 판을 바꾸면 머지 전에 **같은 답인지** 확인 (옛 이미지 대 새 이미지, 피처 조합 전체):
+
+```bash
+docker build -t respec-prepare-ml:new services/prepare-ml
+python services/prepare-ml/compare_images.py --old <옛 이미지> --new respec-prepare-ml:new --models <모델 폴더>
+```
+
+- 켜는 시간 · 첫 예측 · 지연 · 메모리 · CPU 재기(운영처럼 512MiB · CPU 2개): `python services/prepare-ml/measure.py --image <이미지> --models <모델 폴더>`
+- 이미지 안 시험(진짜 모델 없이, CI도 같은 것):
+
+```bash
+docker run --rm -e CATBOOST_API_TOKEN=ci-only -e PYTHONPATH=/app:/tests -e PYTHONSAFEPATH=1 -v "$PWD/services/prepare-ml:/tests:ro" \
+  --entrypoint python respec-prepare-ml:new /tests/test_app.py
+```
 
 ## EC2 handoff (#471 / #472)
 

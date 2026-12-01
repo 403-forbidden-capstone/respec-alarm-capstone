@@ -1,0 +1,4 @@
+# --no-deps로 설치 (Dockerfile). catboost가 적어 둔 의존성 가운데 빼는 것:
+#   matplotlib · plotly · graphviz = 그림을 그릴 때만 불러옴.
+# 실행에 필요한 numpy · pandas · scipy · six는 requirements.txt에 있음.
+catboost==1.2.10
