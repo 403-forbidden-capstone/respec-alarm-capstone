@@ -87,7 +87,12 @@ function serverFailureFromStatus(status: number | null): EdgeFailure {
   return failureFromStatus(status);
 }
 
+// 우리 서버에만 못 닿은 NETWORK(폰 인터넷은 됨)를 가르는 표시 — EdgeError.details.reason
+export const SERVER_UNREACHABLE = 'SERVER_UNREACHABLE';
+const SERVER_UNREACHABLE_MESSAGE = '서버 연결이 잠시 안 돼요. 잠시 뒤 다시 해 주세요';
+
 export function messageFor(code: EdgeFailure, details?: unknown): string {
+  if (code === 'NETWORK' && (details as { reason?: unknown } | null | undefined)?.reason === SERVER_UNREACHABLE) return SERVER_UNREACHABLE_MESSAGE;
   if (code === 'UNPROCESSABLE') {
     const reason = (details as { reason?: unknown } | null | undefined)?.reason;
     if (typeof reason === 'string' && UNPROCESSABLE_MESSAGES[reason]) return UNPROCESSABLE_MESSAGES[reason];
@@ -219,7 +224,7 @@ export function resetServerKeys(): void {
 export async function callEdge<T>(name: string, body?: Record<string, unknown>, options: EdgeOptions = {}): Promise<T> {
   const route = await routeDecision(name);
   if (route.mode === 'server') return callServer<T>(name, body, options);
-  // 표를 못 읽어 edge로 본 것인데 이 요청 키는 서버로 보낸 적이 있음 → 서버가 이미 저장했을 수 있어 Edge로 안 보냄 (다시 누르면 표를 새로 읽음)
+  // 표를 못 읽어 edge로 본 것인데 이 요청 키는 서버로 보낸 적이 있음 → 서버가 이미 저장했을 수 있어 Edge로 안 보냄 (표를 못 읽은 결과는 30초 동안 캐시(edgeRoutes.ts ROUTES_FAILURE_TTL_MS)라, 그동안은 다시 눌러도 같은 판단 — 30초 뒤 표를 새로 읽음)
   if (!route.fromTable && options.idempotencyKey && sentToServer(options.idempotencyKey)) throw new EdgeError('NETWORK');
   return callEdgeFunction<T>(name, body, options);
 }
@@ -291,7 +296,27 @@ async function fetchServer(url: string, body: Record<string, unknown> | undefine
     return { ok: response.ok, status: response.status, requestId: response.headers.get('x-request-id'), text };
   } catch (error) {
     if (error instanceof EdgeError) throw error;
-    throw new EdgeError(controller.signal.aborted || isAbort(error) ? 'TIMEOUT' : 'NETWORK');
+    if (controller.signal.aborted || isAbort(error)) throw new EdgeError('TIMEOUT');
+    // 서버에 못 닿음 — 폰 인터넷은 되는데 우리 서버만 안 되는 것이면 "인터넷 확인" 문구가 틀리므로 구분
+    throw new EdgeError('NETWORK', (await deviceOnline()) ? { details: { reason: SERVER_UNREACHABLE } } : {});
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 폰이 인터넷에 닿는지 — Supabase 주소로 가볍게 한 번(3초) 물어 어떤 응답이든 오면 닿는 것. 서버에 못 닿은 직후에만 부름.
+//   주소를 모르거나 이 확인도 실패하면 false(= 기존 "인터넷 연결을 확인해 주세요" 문구 그대로). 웹에서 브라우저가 오프라인이라 하면 묻지 않고 false
+async function deviceOnline(): Promise<boolean> {
+  const base = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  if (!base) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3_000);
+  try {
+    await fetch(`${base.replace(/\/+$/, '')}/auth/v1/health`, { method: 'GET', signal: controller.signal });
+    return true;
+  } catch {
+    return false;
   } finally {
     clearTimeout(timer);
   }

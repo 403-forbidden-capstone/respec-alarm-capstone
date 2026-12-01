@@ -11,8 +11,9 @@ import { parseDbTime } from '@/lib/dbTime';
 import { addDays, startOfDay } from '@/lib/format';
 import { supabase } from '@/lib/supabase';
 import { requireUserId } from '@/lib/user';
+import { isUuid } from '@/lib/uuid';
 
-import { rememberDetail } from './detailCache';
+import { rememberDetail, rememberVersion } from './detailCache';
 import { byTime, hasAlarms, listOnePerSeries, pickNextAlarm, toAppointment, toOccurrences, toScheduleItem, toStandaloneAppointment } from './map';
 import { fetchIntensityPrefs, fetchLateCount, loadAppointmentRows, loadAppointmentRowsSince, loadDayRows, loadDetail, loadOccurrenceRows, loadStandaloneRow, loadStandaloneRows } from './realRows';
 import type { AlarmTime, Appointment, AppointmentDetail, NextAlarm, Occurrence, ScheduleItem, StandaloneWake } from './types';
@@ -109,13 +110,26 @@ export async function getDaySchedule(day: Date): Promise<ScheduleItem[]> {
   return rows.map((row) => toScheduleItem({ appointment: row.appointments, alarms: row.alarms })).sort(byTime);
 }
 
+async function readVersion(appointmentId: string): Promise<string | null> {
+  try {
+    const { data } = await supabase.from('appointments').select('updated_at').eq('appointment_id', appointmentId).maybeSingle();
+    const value = (data as { updated_at?: unknown } | null)?.updated_at;
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // 알람 설정 (H03) — 알람 없는 일정 · 일정 없는 알람은 열 알람 설정이 없어 null
 //   withoutAlarms: H03만 — 알람 없는 일정(장소 미정 · 장소를 나중에 정함)도 열어 장소를 정하고 알람을 만들 수 있게 (D41 A). 다른 곳은 알람 없으면 null 그대로
 export async function getAppointment(id: string, options: { withoutAlarms?: boolean } = {}): Promise<AppointmentDetail | null> {
   const userId = await requireUserId();
+  // 약속 행의 판(updated_at)은 상세보다 먼저 읽음 — 사이에 고쳐지면 판이 더 옛것이 되어 저장이 409(안전한 쪽)가 됨. 못 읽으면 판 없이(서버가 읽고 쓰는 사이만 막음)
+  const version = isUuid(id) ? await readVersion(id) : null;
   const detail = await loadDetail(id, userId, now().getTime());
   if (!detail || (!detail.alarms.length && !options.withoutAlarms)) return null;
   rememberDetail(detail);
+  if (version) rememberVersion(id, version);
   return detail;
 }
 

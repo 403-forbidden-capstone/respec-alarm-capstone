@@ -5,7 +5,7 @@ import { UserError } from '@/lib/errors';
 import { formatTime } from '@/lib/format';
 
 import { clearCommitKeys } from '../commitKey';
-import { recallDetail } from '../detailCache';
+import { forgetDetail, recallDetail, recallVersion } from '../detailCache';
 import { resetAlarmMemory } from '../reset';
 import { clearEdits, peekEdits } from '../editQueue';
 import { forgetPlaces, lookupPlace, toPoint } from '../places';
@@ -327,6 +327,21 @@ describe('목록 · 하루 일정 · 알람 설정 읽기', () => {
     const count = mockCalls.find(isCount)!;
     expect(filterArgs(count, 'eq', 'is_late')).toEqual([true]);
     expect(filterArgs(count, 'gte', 'arrived_at')).toEqual(['2025-04-23T22:55:00.000Z']); // 지금 − 28일
+  });
+
+  it('getAppointment: 약속 행의 updated_at을 읽어 두고(수정 요청의 판) 상세보다 먼저 읽음, 지우면 같이 비움', async () => {
+    mockRoutes['appointment_participants:select'] = (call) => (isCount(call) ? { count: 0 } : { data: participantRow() });
+    mockRoutes['appointments:select'] = () => ({ data: { updated_at: '2026-11-30T03:00:00.123456+00:00' } });
+    const id = '00000000-0000-4000-8000-0000000000a1';
+    await real.getAppointment(id);
+    expect(recallVersion(id)).toBe('2026-11-30T03:00:00.123456+00:00');
+    const order = mockCalls.map((c) => c.table);
+    expect(order.indexOf('appointments')).toBeLessThan(order.indexOf('appointment_participants'));
+    const read = mockCalls.find((c) => c.table === 'appointments')!;
+    expect(read.columns).toBe('updated_at');
+    expect(filterArgs(read, 'eq', 'appointment_id')).toEqual([id]);
+    forgetDetail(id);
+    expect(recallVersion(id)).toBeUndefined();
   });
 
   it('getAppointment: 내 잠귀(profiles.wake_sensitivity)를 읽어 강도 자동 값에 넣음 — 무거움이면 지각이 없어도 강, 프로필이 없거나 가벼움은 보통', async () => {
