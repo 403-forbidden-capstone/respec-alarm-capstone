@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from '@jest/globals';
 
 import { prepareRecentLabel, prepareSourceLabel } from '@shared/calc/prepare.ts';
 
+import { setScenarioTime } from '@/lib/clock';
 import { formatTime } from '@/lib/format';
 import type { Weekday } from '@/lib/weekday';
 import { memberState } from '@/mocks/calc';
@@ -289,6 +290,32 @@ describe('H01 다음 알람 · 미루기 · 기상 확인 다시 들어가기', 
   it('다음 알람은 앞으로 울릴 첫 알람 (아침 7:55면 8:00 기상)', async () => {
     const next = await getNextAlarm();
     expect([next!.appointment.id, formatTime(next!.alarm.at)]).toEqual(['a1', '오전 8:00']);
+  });
+
+  it('다음 알람은 폰에서 뺀 알람을 건너뜀 — 기상 확정이면 그 기상, 출발 기록이면 그 약속의 준비 · 출발 (reconcile dropRecorded와 같은 규칙)', async () => {
+    db.wakeConfirmations[WAKE] = { at: kst(22, 477), how: 'auto', usage: 0, recent: 0 };
+    const afterWake = await getNextAlarm();
+    expect([afterWake!.appointment.id, afterWake!.alarm.kind, formatTime(afterWake!.alarm.at)]).toEqual(['a1', 'PREPARE', '오전 8:30']);
+
+    db.me.departAt = kst(22, 478);
+    try {
+      const afterDepart = await getNextAlarm();
+      expect(afterDepart?.appointment.id).not.toBe('a1'); // 팀 주간회의는 기상 확정 · 출발 기록으로 남은 알람이 없음
+    } finally {
+      db.me.departAt = null;
+    }
+  });
+
+  it('가짜 출발 · 도착 기록은 아침 약속(a1)에만 걸림 — 이동 중 · 도착 시나리오에도 같은 날 저녁약속(a2)의 준비 17:10은 다음 알람', async () => {
+    try {
+      for (const scenario of ['moving', 'arrived'] as const) {
+        setScenarioTime(scenario);
+        const next = await getNextAlarm();
+        expect([scenario, next!.appointment.id, next!.alarm.kind, formatTime(next!.alarm.at)]).toEqual([scenario, 'a2', 'PREPARE', '오후 5:10']);
+      }
+    } finally {
+      setScenarioTime('morning');
+    }
   });
 
   it('미루면 다시 울릴 시각과 함께 보이고, 취소하면 사라짐', async () => {

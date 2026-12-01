@@ -33,13 +33,24 @@ function step(key: DayStep['key'], name: string, status: DayStepStatus, when: Wh
   return { key, name, status, time, label };
 }
 
+// 읽어 주기 글은 그려진 점 줄(rail)과 같은 칸 · 같은 시각으로 — 칸마다 상태 말: 지난 칸 '완료', 지금 칸 '지금', 다음 칸 '예정'
+//   기상이 지금(확정 전)이면 '완료'와 다른 말로 '기상 확인 전'
+const STATE_SPOKEN: Record<DayStepStatus, string> = { done: '완료', now: '지금', next: '예정' };
+function railSpoken(item: RailItem): string {
+  if (item.label === '기상' && item.state === 'now') return `기상 확인 전 ${item.time}`;
+  return `${item.label} ${item.time} ${STATE_SPOKEN[item.state]}`;
+}
+
 export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgress | null {
   if (!plan || isEvening(current)) return null;
   const t = current.getTime();
-  if (!(t >= plan.wakeAt.getTime() || plan.wakeConfirmedAt != null)) return null;
+  const left = plan.departedAt != null || plan.arrivedAt != null; // 이미 나섬
+  // 출발 · 도착 기록이 있으면 기상 알람 시각 전이어도 보임 (이동 카드 tripCardOf가 보이는 조건과 같게)
+  if (!(t >= plan.wakeAt.getTime() || plan.wakeConfirmedAt != null || left)) return null;
   if (t > addMinutes(plan.at, TRIP_CARD_AFTER_MINUTES).getTime()) return null; // 이동 카드(tripCardOf)와 같이 약속 + 60분까지 — 일찍 도착해도 같음
 
-  const left = plan.departedAt != null || plan.arrivedAt != null; // 이미 나섬
+  // 단계는 기록으로만 — 시각(알람이 지났는지)으로 짐작하지 않음. 지금 단계 = 끝나지 않은 첫 칸
+  //   기상 완료 = 기상 확정 · 준비 시작 · 출발 · 도착 중 하나, 준비 끝 = 출발 또는 도착 (그룹 화면 wakeStateOf와 같은 규칙)
   const prepStart = plan.prepareStartedAt;
 
   // 1 기상
@@ -67,9 +78,10 @@ export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgr
           : step('MOVE', '출발', 'next', { at: depart, tail: '' });
 
   // 4 도착
-  const arrive = plan.arrivedAt
-    ? step('ARRIVE', '도착', 'done', { at: plan.arrivedAt, tail: '' })
-    : step('ARRIVE', '도착', 'next', { at: plan.departedAt ? addMinutes(plan.departedAt, plan.travelMinutes) : (plan.arriveAt ?? addMinutes(depart, plan.travelMinutes)), tail: '' });
+  // 도착 예정 시각 — 이동분을 모르면(travelMinutes null) 출발 기록 · 출발 한계로는 못 셈 (알람의 도착 목표 시각은 그대로)
+  const travel = plan.travelMinutes;
+  const arriveGuess = plan.departedAt ? (travel != null ? addMinutes(plan.departedAt, travel) : null) : (plan.arriveAt ?? (travel != null ? addMinutes(depart, travel) : null));
+  const arrive = plan.arrivedAt ? step('ARRIVE', '도착', 'done', { at: plan.arrivedAt, tail: '' }) : step('ARRIVE', '도착', 'next', arriveGuess ? { at: arriveGuess, tail: '' } : null);
 
   const steps = [wake, prepare, move, arrive];
   const rail: RailItem[] = [
@@ -78,5 +90,5 @@ export function dayProgressOf(plan: MorningPlan | null, current: Date): DayProgr
     { label: move.status === 'now' ? '이동 중' : '출발', time: formatTime(depart), state: move.status },
     { label: plan.arrivedAt ? '도착' : '일정', time: formatTime(plan.arrivedAt ?? plan.at), state: arrive.status },
   ];
-  return { steps, rail, spoken: `오늘 진행 — ${steps.map((s) => s.label).join(' · ')}` };
+  return { steps, rail, spoken: `오늘 진행 — ${rail.map(railSpoken).join(' · ')}` };
 }

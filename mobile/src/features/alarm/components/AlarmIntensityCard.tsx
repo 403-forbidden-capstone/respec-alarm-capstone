@@ -20,6 +20,8 @@ type Props = {
   importance: Importance;
   lateCount: number; // 최근 4주 늦잠 지각 횟수
   levels: AxisLevels;
+  ringing?: Record<IntensityAxis, Level> | null; // 폰이 실제로 울리는 저장된 값 — 직접 안 고른 축은 자동 값 대신 이 값을 보임 (고치는 중이면 안 넘김)
+  heavySleeper?: boolean; // 잠귀가 무거움 — 근거 줄에 보임
   onChange: (next: AxisLevels) => void;
   // 자동 강도 입력(지각 이력 · 잠귀 · 기본 말소리)을 읽는 중 · 못 읽음 — 새 일정(H05)만 씀. 없으면 다 읽은 것
   basis?: 'loading' | 'fallback';
@@ -27,10 +29,10 @@ type Props = {
 };
 
 // 알람 강도 카드 — 새 일정(H05)과 알람 설정(H03)이 같이 씀. 값 · 콜백만 받고 저장은 화면이 함
-export function AlarmIntensityCard({ auto, voiceAuto, importance, lateCount, levels, onChange, basis, onRetry }: Props) {
+export function AlarmIntensityCard({ auto, voiceAuto, importance, lateCount, levels, ringing, heavySleeper, onChange, basis, onRetry }: Props) {
   const [open, setOpen] = useState(false); // 기본은 한 줄 요약 — 바꾸기를 눌러야 배경음 · 말소리 · 진동이 펴짐
   const autoOf = (axis: IntensityAxis): Level => (axis === 'voice' ? voiceAuto : auto);
-  const lvOf = (axis: IntensityAxis): Level => levels[axis] ?? autoOf(axis);
+  const lvOf = (axis: IntensityAxis): Level => levels[axis] ?? ringing?.[axis] ?? autoOf(axis);
   const summary = `${LEVELS[lvOf('sound')].name} · ${LEVELS[lvOf('sound')].sound} · ${LEVELS[lvOf('voice')].voice} · ${LEVELS[lvOf('vibration')].vibration}`;
   const anyManual = AXES.some(([axis]) => levels[axis] != null);
   const setAxis = (axis: IntensityAxis, level: Level | null) => onChange({ ...levels, [axis]: level });
@@ -60,6 +62,7 @@ export function AlarmIntensityCard({ auto, voiceAuto, importance, lateCount, lev
         <Text variant="small" tone="sub">
           자동 {LEVELS[auto].name} · 중요도 {IMPORTANCE_LABEL[importance]}
           {lateCount >= LATE_COUNT_THRESHOLD ? ` · 최근 4주 늦잠 지각 ${lateCount}번` : ''}
+          {heavySleeper ? ' · 잠귀 무거움' : ''}
         </Text>
       )}
       {loading ? null : (

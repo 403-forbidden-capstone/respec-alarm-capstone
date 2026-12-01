@@ -5,6 +5,7 @@
 //   · 시각은 lib/clock now() (실데이터 모드에서는 지금 시각)
 //   · 쓰기: 일정 전체 켜기 · 끄기 = DB 직접 → 그 알람만 reconcile (realWrite.ts), 계산 · 저장(H03의 종류별 켜기 · 강도 포함, H05) = alarm-suggest · alarm-commit → applyCommit (realPlan.ts),
 //     울림 · 기상 확인 = 알람 코어 + alarm_events (realWake.ts). screen-data-map "실데이터 연결 규칙"
+import { isDoneByRecord } from '@/lib/alarmSync/reconcile';
 import { now } from '@/lib/clock';
 import { parseDbTime } from '@/lib/dbTime';
 import { addDays, startOfDay } from '@/lib/format';
@@ -14,7 +15,7 @@ import { requireUserId } from '@/lib/user';
 import { rememberDetail } from './detailCache';
 import { byTime, hasAlarms, listOnePerSeries, pickNextAlarm, toAppointment, toOccurrences, toScheduleItem, toStandaloneAppointment } from './map';
 import { fetchIntensityPrefs, fetchLateCount, loadAppointmentRows, loadAppointmentRowsSince, loadDayRows, loadDetail, loadOccurrenceRows, loadStandaloneRow, loadStandaloneRows } from './realRows';
-import type { Appointment, AppointmentDetail, NextAlarm, Occurrence, ScheduleItem, StandaloneWake } from './types';
+import type { AlarmTime, Appointment, AppointmentDetail, NextAlarm, Occurrence, ScheduleItem, StandaloneWake } from './types';
 
 export * from './realEdit';
 export * from './realMorning';
@@ -32,30 +33,56 @@ export async function getIntensityBasis() {
   return { lateCount, ...prefs };
 }
 
+// 기상 확정으로 이미 끝난 기상 알람인가 — 폰 맞추기(lib/alarmSync fetchWakeConfirmed)와 같은 규칙: 그 알람의 WAKE_CONFIRMED가 알람 시각 24시간 안. 못 읽으면 "확정 없음"
+async function isWakeConfirmed(userId: string, alarmId: string, scheduledAt: string): Promise<boolean> {
+  const since = new Date(parseDbTime(scheduledAt).getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase.from('alarm_events').select('event_at').eq('user_id', userId).eq('alarm_id', alarmId).eq('event_type', 'WAKE_CONFIRMED').gt('event_at', since).limit(1);
+  return !error && !!data?.length;
+}
+
+// 건너뛰어 가며 다음 후보를 다시 읽는 상한 — 기록으로 끝난 알람이 이만큼 연달아 있을 일은 없음 (한 약속의 기상 · 준비 · 출발 세 개 + 여유)
+const NEXT_ALARM_SKIP_LIMIT = 12;
+
 // H01 다음 알람 — 지금 이후 가장 먼저 울릴 켜진 알람(기상 · 준비 · 출발)이 있는 약속. 일정 없는 알람(D46)도 제목 "알람"으로 나옴. 루틴 알람은 NextAlarm이 약속 모양을 요구해 안 나옴
+//   폰에서 이미 뺀 알람은 건너뜀 (lib/alarmSync dropRecorded와 같은 규칙 isDoneByRecord) — 출발 기록이면 그 약속의 준비 · 출발, 기상 확정이면 그 기상. 안 건너뛰면 카드가 폰에 없는 알람을 보임
 export async function getNextAlarm(): Promise<NextAlarm | null> {
   const userId = await requireUserId();
   const at = now();
-  const { data, error } = await supabase
-    .from('alarms')
-    .select('alarm_id, participant_id')
-    .eq('user_id', userId)
-    .eq('is_enabled', true)
-    .in('alarm_type', ['WAKE', 'PREPARE', 'DEPARTURE'])
-    .is('routine_id', null)
-    .gte('scheduled_at', at.toISOString())
-    .order('scheduled_at')
-    .limit(1)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
+  const skipped: string[] = [];
+  for (let i = 0; i <= NEXT_ALARM_SKIP_LIMIT; i++) {
+    let query = supabase
+      .from('alarms')
+      .select('alarm_id, participant_id, alarm_type, scheduled_at, appointment_participants(departed_at, arrived_at)')
+      .eq('user_id', userId)
+      .eq('is_enabled', true)
+      .in('alarm_type', ['WAKE', 'PREPARE', 'DEPARTURE'])
+      .is('routine_id', null)
+      .gte('scheduled_at', at.toISOString());
+    if (skipped.length) query = query.not('alarm_id', 'in', `(${skipped.join(',')})`);
+    const { data, error } = await query.order('scheduled_at').limit(1).maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
 
-  if (data.participant_id) {
-    const rows = await loadAppointmentRows(data.participant_id, userId);
-    return rows ? pickNextAlarm([toAppointment(rows)], at.getTime()) : null;
+    const record = data.appointment_participants;
+    const done = isDoneByRecord(data.alarm_type, {
+      departed: record?.departed_at != null,
+      arrived: record?.arrived_at != null,
+      wakeConfirmed: data.alarm_type === 'WAKE' && (await isWakeConfirmed(userId, data.alarm_id, data.scheduled_at)),
+    });
+    if (done) {
+      skipped.push(data.alarm_id);
+      continue;
+    }
+    // 건너뛴 알람은 같은 약속에서 다시 고르지 않게 pickNextAlarm에도 알림
+    const isSkipped = (_appointment: Appointment, alarm: AlarmTime) => skipped.includes(alarm.id);
+    if (data.participant_id) {
+      const rows = await loadAppointmentRows(data.participant_id, userId);
+      return rows ? pickNextAlarm([toAppointment(rows)], at.getTime(), isSkipped) : null;
+    }
+    const standalone = await loadStandaloneRow(userId, data.alarm_id);
+    return standalone ? pickNextAlarm([toStandaloneAppointment(standalone)], at.getTime()) : null;
   }
-  const standalone = await loadStandaloneRow(userId, data.alarm_id);
-  return standalone ? pickNextAlarm([toStandaloneAppointment(standalone)], at.getTime()) : null;
+  return null;
 }
 
 // 모든 일정의 알람 (H02) — 시각 순. 알람 없는 일정은 목록에 없고 H01 일정 줄에만 보임. 일정 없는 알람은 같이 섞여 나옴

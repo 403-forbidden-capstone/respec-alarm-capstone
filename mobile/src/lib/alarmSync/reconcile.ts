@@ -34,11 +34,16 @@ export type SyncRow = PackageSource & {
 const DONE_BY_DEPARTURE: ReadonlySet<string> = new Set(['PREPARE', 'DEPARTURE']);
 const DONE_BY_ARRIVAL: ReadonlySet<string> = new Set(['PREPARE', 'DEPARTURE', 'ARRIVE']);
 
+// 알람 한 줄이 기록으로 이미 끝났는지 — dropRecorded의 규칙 한 곳. 홈 다음 알람 카드(features/alarm real.ts · api.ts)도 같은 규칙으로 폰에서 뺀 알람을 건너뜀
+export function isDoneByRecord(alarmType: string, record: { departed?: boolean; arrived?: boolean; wakeConfirmed?: boolean }): boolean {
+  return (alarmType === 'WAKE' && record.wakeConfirmed === true) || (record.arrived === true && DONE_BY_ARRIVAL.has(alarmType)) || (record.departed === true && DONE_BY_DEPARTURE.has(alarmType));
+}
+
 export function dropRecorded(rows: readonly SyncRow[]): { kept: SyncRow[]; dropped: SyncRow[] } {
   const kept: SyncRow[] = [];
   const dropped: SyncRow[] = [];
   for (const row of rows) {
-    const done = (row.alarm_type === 'WAKE' && row.wake_confirmed === true) || (row.arrived_at != null && DONE_BY_ARRIVAL.has(row.alarm_type)) || (row.departed_at != null && DONE_BY_DEPARTURE.has(row.alarm_type));
+    const done = isDoneByRecord(row.alarm_type, { departed: row.departed_at != null, arrived: row.arrived_at != null, wakeConfirmed: row.wake_confirmed });
     (done ? dropped : kept).push(row);
   }
   return { kept, dropped };

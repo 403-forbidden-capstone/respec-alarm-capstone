@@ -20,7 +20,6 @@ const source: MorningSource = {
   at: at('10:00'),
   place: '세종대학교',
   travelMinutes: 50,
-  travelSource: '길찾기',
   alarms: [alarm('WAKE', '8:00'), alarm('PREPARE', '8:30'), alarm('DEPARTURE', '9:00'), alarm('ARRIVE', '9:50')],
   prepareStartedAt: null,
   departedAt: null,
@@ -66,7 +65,21 @@ describe('오늘 진행 표시줄', () => {
   it('도착 — 모두 완료, 읽어 주기 글에는 오전 · 오후와 예정', () => {
     const p = plan({ prepareStartedAt: at('8:31'), departedAt: at('8:58'), arrivedAt: at('9:49') });
     expect(view(p, '9:52')).toEqual(['WAKE:done:기상:8:03', 'PREPARE:done:준비:8:31', 'MOVE:done:출발:8:58', 'ARRIVE:done:도착:9:49']);
-    expect(dayProgressOf(plan(), at('8:10'))?.spoken).toBe('오늘 진행 — 기상 오전 8:03 · 준비 예정 오전 8:30 · 출발 예정 오전 9:00 · 도착 예정 오전 9:50');
+  });
+
+  it('읽어 주기 글 = 그려진 점 줄과 같은 칸 · 같은 시각 · 상태 말 (지난 칸 완료 · 지금 칸 지금 · 다음 칸 예정)', () => {
+    // 기상 확인 전 — 기상 칸이 지금: '기상 확인 전'(확정된 기상 완료와 다른 말)
+    expect(dayProgressOf(plan({ wakeConfirmedAt: null }), at('8:10'))?.spoken).toBe('오늘 진행 — 기상 확인 전 오전 8:00 · 준비 오전 8:30 예정 · 출발 오전 9:00 예정 · 일정 오전 10:00 예정');
+    // 기상 확정 · 준비 시작 · 이동 중
+    expect(dayProgressOf(plan({ prepareStartedAt: at('8:31') }), at('8:40'))?.spoken).toBe('오늘 진행 — 기상 오전 8:00 완료 · 준비 중 오전 8:30 지금 · 출발 오전 9:00 예정 · 일정 오전 10:00 예정');
+    expect(dayProgressOf(plan({ departedAt: at('8:58') }), at('9:10'))?.spoken).toBe('오늘 진행 — 기상 오전 8:00 완료 · 준비 오전 8:30 완료 · 이동 중 오전 9:00 지금 · 일정 오전 10:00 예정');
+  });
+
+  it('읽어 주기 글 — 준비 알람이 없으면 준비 칸을 읽지 않음, 도착하면 마지막 칸은 도착 시각', () => {
+    const noPrepare = plan({ prepareAt: null, wakeConfirmedAt: null });
+    expect(dayProgressOf(noPrepare, at('8:10'))?.spoken).toBe('오늘 진행 — 기상 확인 전 오전 8:00 · 출발 오전 9:00 예정 · 일정 오전 10:00 예정');
+    const arrived = plan({ prepareStartedAt: at('8:31'), departedAt: at('8:58'), arrivedAt: at('9:49') });
+    expect(dayProgressOf(arrived, at('9:52'))?.spoken).toBe('오늘 진행 — 기상 오전 8:00 완료 · 준비 오전 8:30 완료 · 출발 오전 9:00 완료 · 도착 오전 9:49 완료');
   });
 
   it('약속 + 60분 뒤 숨김 — 이동 카드(tripCardOf)와 같은 때, 일찍 도착해도 같음', () => {

@@ -643,6 +643,8 @@ function Detail({ appointment: a, reload, changedKinds }: { appointment: Appoint
           importance={a.importance}
           lateCount={a.intensity.lateCount}
           levels={levels}
+          ringing={AXES.every(([axis]) => levels[axis] === savedLv[axis]) ? a.intensity.ringing : null} // 고치는 중이 아닐 때만 폰이 울리는 저장된 값을 보임
+          heavySleeper={a.intensity.heavySleeper}
           onChange={setLevels}
         />
 

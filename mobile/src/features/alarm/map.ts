@@ -243,8 +243,7 @@ export function toMorningSource(row: DayRow): MorningSource {
     title: appointment.title,
     at: parseDbTime(appointment.appointment_at),
     place: appointment.dest_name,
-    travelMinutes: row.est_travel_minutes ?? 0,
-    travelSource: TRAVEL_SOURCE_LABEL[row.travel_source],
+    travelMinutes: row.est_travel_minutes, // 비면 null — 0분으로 셈하면 도착 · 여유가 틀리게 보임
     alarms: row.alarms.flatMap((alarm) => {
       const time = toAlarmTime(alarm);
       return time ? [time] : [];
@@ -337,6 +336,18 @@ export function storedOverrides(alarms: readonly AlarmRow[], auto: Level, axesEn
   };
 }
 
+// 폰이 실제로 울리는 값 — 저장된 알람(직접 고른 알람 → 기상 → 첫 알람, levelOf와 같은 알람)의 배경음 · 말소리 · 진동. 빈 칸 · 모르는 값은 전체 세기(intensity)에서 풀어 씀 (서버 ring-package와 같은 규칙). 저장된 알람이 없으면 null
+function ringingLevels(alarms: readonly AlarmRow[]): Record<IntensityAxis, Level> | null {
+  const source = manualIntensityRow(alarms) ?? alarms.find((a) => a.alarm_type === 'WAKE') ?? alarms[0];
+  if (!source) return null;
+  const overall = levelOfIntensity(source.intensity) ?? 1;
+  return {
+    sound: levelOfSoundKey(source.sound_key) ?? overall,
+    voice: levelOfVoiceTone(source.voice_tone) ?? overall,
+    vibration: levelOfVibration(source.vibration) ?? overall,
+  };
+}
+
 // wakeSensitivity = 내 프로필 잠귀를 wakeSensitivityOf로 읽은 값 (무거움이면 강). 서버 plan-core · realWrite setIntensity · 가짜 모드와 같은 값을 넘김. 안 주면 보통
 //   voiceDefault = 설정의 기본 말소리 단계 (profiles.preferred_voice_tone) — 말소리 축의 자동 값을 대신함. 서버 plan-core와 같음
 export function toIntensity(alarms: readonly AlarmRow[], importance: Importance, lateCount4w: number, wakeSensitivity?: WakeSensitivity, voiceDefault?: Level | null): Intensity {
@@ -351,6 +362,8 @@ export function toIntensity(alarms: readonly AlarmRow[], importance: Importance,
     lateCount: lateCount4w,
     latePoint: lateCount4w >= 2 ? 1 : 0,
     axes: { sound: axis('sound'), voice: axis('voice'), vibration: axis('vibration') },
+    ringing: ringingLevels(alarms), // 카드가 보이는 값 — auto · axes는 지금 입력으로 다시 계산한 값(근거 줄 · 직접 고름 표시)
+    heavySleeper: wakeSensitivity === 'HEAVY',
   };
 }
 
@@ -382,12 +395,13 @@ export function toAppointmentDetail(rows: AppointmentRows, lateCount4w: number, 
 }
 
 // 지금 이후 가장 먼저 울릴 알람 (H01) — 꺼진 일정 · 꺼진 종류 · 도착 목표는 뺌. 가짜 구현(api.ts getNextAlarm)과 같은 규칙
-export function pickNextAlarm(appointments: readonly Appointment[], nowMs: number): NextAlarm | null {
+//   isDone = 기록으로 이미 끝나 폰에서 뺀 알람 (출발 기록이면 그 약속의 준비 · 출발, 기상 확정이면 그 기상 — lib/alarmSync isDoneByRecord)이면 건너뜀
+export function pickNextAlarm(appointments: readonly Appointment[], nowMs: number, isDone?: (appointment: Appointment, alarm: AlarmTime) => boolean): NextAlarm | null {
   let best: NextAlarm | null = null;
   for (const appointment of appointments) {
     if (!appointment.enabled) continue;
     for (const alarm of appointment.alarms) {
-      if (alarm.kind === 'ARRIVE' || !alarm.enabled || alarm.at.getTime() < nowMs) continue;
+      if (alarm.kind === 'ARRIVE' || !alarm.enabled || alarm.at.getTime() < nowMs || isDone?.(appointment, alarm)) continue;
       if (!best || alarm.at < best.alarm.at) best = { appointment, alarm };
     }
   }

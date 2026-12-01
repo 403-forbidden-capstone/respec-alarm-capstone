@@ -7,6 +7,7 @@ import { hasEarlierWake, isEveningWake } from '@shared/calc/wake.ts';
 import { Platform } from 'react-native';
 
 import { isDevAlarmId } from '@/lib/alarmSync/devAlarm';
+import { isDoneByRecord } from '@/lib/alarmSync/reconcile';
 import { now } from '@/lib/clock';
 import { UserError } from '@/lib/errors';
 import { isMock } from '@/lib/mode';
@@ -66,7 +67,7 @@ import {
 } from './types';
 import { manualTimes, orderError } from './adjust';
 import { LEVEL_FIELD, type EditLogLine } from './edits';
-import { hasAlarms, listOnePerSeries, toOccurrences } from './map';
+import { hasAlarms, listOnePerSeries, pickNextAlarm, toOccurrences } from './map';
 import { filterPlaces } from './places';
 import * as real from './real';
 import { getNearestPreviewRing, getPreviewRing, isPreviewAlarmId, nextPreviewAlarm, parsePreviewAlarmId } from './ringPreview';
@@ -135,20 +136,39 @@ export async function listOccurrences(id: string): Promise<Occurrence[]> {
   return toOccurrences(rows, now().getTime());
 }
 
+// 가짜 모드 아침 계획 후보 — 오늘(저녁에는 내일) 일정마다 한 줄. 가짜 출발 · 도착 기록(myTrip)은 이 중 아침 약속 하나의 것
+function mockMorningSources(): MorningSource[] {
+  const day = morningDay(now());
+  return db.appointments
+    .filter((a) => isSameDay(a.at, day))
+    .map(toAppointment)
+    .map((a) => ({
+      appointmentId: a.id,
+      title: a.title,
+      at: a.at,
+      place: a.place,
+      travelMinutes: a.travelMinutes,
+      alarms: a.enabled ? a.alarms : a.alarms.map((x) => ({ ...x, enabled: false })), // 일정 전체를 끈 가짜 일정은 알람도 꺼진 것으로 (실데이터는 알람마다 꺼짐)
+      prepareStartedAt: myTrip().prepareStartedAt,
+      departedAt: myTrip().departAt,
+      arrivedAt: myTrip().arriveAt,
+    }));
+}
+
 // 지금 이후 가장 먼저 울릴 알람 (H01) — 꺼진 일정 · 꺼진 종류 · 도착 목표는 뺌
 // 실데이터 구현의 본보기: 가짜 구현은 그대로 두고 맨 앞에서 real.ts로 넘김 (docs/screen-data-map.md "실데이터 연결 규칙")
 export async function getNextAlarm(): Promise<NextAlarm | null> {
   if (!isMock()) return real.getNextAlarm();
-  const t = now().getTime();
-  let best: NextAlarm | null = null;
-  for (const appointment of db.appointments.map(toAppointment)) {
-    if (!appointment.enabled) continue;
-    for (const alarm of appointment.alarms) {
-      if (alarm.kind === 'ARRIVE' || !alarm.enabled || alarm.at.getTime() < t) continue;
-      if (!best || alarm.at < best.alarm.at) best = { appointment, alarm };
-    }
-  }
-  return best;
+  // 기록으로 끝난 알람은 건너뜀 — 실데이터와 같은 규칙. 가짜 기록(db.me 출발 · 도착)은 아침 약속(getMorningPlan이 고르는 그 약속) 하나에만, 기상 확정은 알람별
+  const trip = myTrip();
+  const morningId = pickMorningSource(mockMorningSources())?.appointmentId;
+  return pickNextAlarm(db.appointments.map(toAppointment), now().getTime(), (appointment, alarm) =>
+    isDoneByRecord(alarm.kind, {
+      departed: appointment.id === morningId && trip.departAt != null,
+      arrived: appointment.id === morningId && trip.arriveAt != null,
+      wakeConfirmed: db.wakeConfirmations[alarm.id] != null,
+    }),
+  );
 }
 
 // 하루 일정 (H01) — 알람 있는 일정 + 알람 없는 일정 (둘 다 일정이고, 알람 없는 쪽은 hasAlarm이 false)
@@ -171,23 +191,7 @@ export async function getDaySchedule(day: Date): Promise<ScheduleItem[]> {
 //   칸: 약속 · 준비 · 출발 · 도착 목표 시각(켜진 알람만) · 이동분과 출처 · 기상 확인 시각 · 출발 기록. 실데이터는 하루 일정(getDaySchedule)과 같은 읽기를 같이 씀 (realMorning.ts)
 export async function getMorningPlan(): Promise<MorningPlan | null> {
   if (!isMock()) return real.getMorningPlan();
-  const day = morningDay(now());
-  const sources: MorningSource[] = db.appointments
-    .filter((a) => isSameDay(a.at, day))
-    .map(toAppointment)
-    .map((a) => ({
-      appointmentId: a.id,
-      title: a.title,
-      at: a.at,
-      place: a.place,
-      travelMinutes: a.travelMinutes,
-      travelSource: a.travelSource,
-      alarms: a.enabled ? a.alarms : a.alarms.map((x) => ({ ...x, enabled: false })), // 일정 전체를 끈 가짜 일정은 알람도 꺼진 것으로 (실데이터는 알람마다 꺼짐)
-      prepareStartedAt: myTrip().prepareStartedAt,
-      departedAt: myTrip().departAt,
-      arrivedAt: myTrip().arriveAt,
-    }));
-  const source = pickMorningSource(sources);
+  const source = pickMorningSource(mockMorningSources());
   const wake = source ? wakeAlarmOf(source) : undefined;
   return source && wake ? toMorningPlan(source, db.wakeConfirmations[wake.id]?.at ?? null) : null;
 }
@@ -215,6 +219,7 @@ export async function getAppointment(id: string, options: { withoutAlarms?: bool
       lateCount: db.lateCount4w,
       latePoint: db.lateCount4w >= 2 ? 1 : 0,
       axes: { sound: axis('sound'), voice: axis('voice'), vibration: axis('vibration') },
+      heavySleeper: wakeSensitivityOf(db.wakeSensitivity) === 'HEAVY',
     },
     edits: {
       bufferMinutes: a.bufferMinutes,

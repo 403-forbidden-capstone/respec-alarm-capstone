@@ -16,7 +16,7 @@ import {
   TopBar,
   TopBarIconButton,
 } from '@/components/ui';
-import { cancelSnooze, getAppointment, listAppointments, getAutoWake, getDaySchedule, getEarlyWake, getMorningPlan, getNextAlarm, getSnooze, getWakeInProgress } from '@/features/alarm/api';
+import { cancelSnooze, getAppointment, listAppointments, getAutoWake, getDaySchedule, getEarlyWake, getNextAlarm, getSnooze } from '@/features/alarm/api';
 import { AutoWakeCard } from '@/features/alarm/components/AutoWakeCard';
 import { dayProgressOf } from '@/features/alarm/progress';
 import { EarlyWakeCard } from '@/features/alarm/components/EarlyWakeCard';
@@ -30,8 +30,10 @@ import { TripCard } from '@/features/alarm/components/TripCard';
 import { ScheduleList } from '@/features/alarm/components/ScheduleList';
 import { TextLink } from '@/features/alarm/components/TextLink';
 import { useAppointmentToggle } from '@/features/alarm/hooks/useAppointmentToggle';
+import { loadWakeAndMorning } from '@/features/alarm/homeLoad';
 import { useNow } from '@/features/alarm/hooks/useNow';
 import { useParticipantReload } from '@/features/alarm/hooks/useParticipantReload';
+import { useReloadOnActive } from '@/features/alarm/hooks/useReloadOnActive';
 import { useStandaloneAlarmEdit } from '@/features/alarm/hooks/useStandaloneAlarmSave';
 import { useWakeCardRefresh } from '@/features/alarm/hooks/useWakeCardRefresh';
 import { morningCardVisible, tripCardOf } from '@/features/alarm/morning';
@@ -62,19 +64,19 @@ async function loadHome() {
   const today = startOfDay(now());
   const evening = isEvening(now());
   const target = evening ? addDays(today, 1) : today;
-  const [next, schedule, routine, todos, eveningRoutine, snooze, wake, morning, early] = await Promise.all([
+  const [next, schedule, routine, todos, eveningRoutine, snooze, wakeAndMorning, early] = await Promise.all([
     getNextAlarm(),
     getDaySchedule(target),
     getTodayRoutine(),
     listTodos(target),
     evening ? getEveningRoutine() : Promise.resolve(null),
     getSnooze(),
-    getWakeInProgress(),
-    // 아침 카드 — 저녁에는 안 보이니 안 읽음. 덧붙임 줄이라 못 읽어도 홈 전체가 막히지 않게 없는 것으로 (진행 중 기상 확인 · 미룸과 같은 방침)
-    evening ? Promise.resolve(null) : getMorningPlan().catch(() => null),
+    // 진행 중 기상 확인 → 아침 카드 순서 (읽으면서 확정을 쓰므로 아침 계획은 그 뒤에 — homeLoad)
+    loadWakeAndMorning(evening),
     // [먼저 깼어요] 입구 — 기상 알람 60분 전부터 (11/9 결정표). 덧붙임 카드라 못 읽어도 홈은 그대로
     getEarlyWake().catch(() => null),
   ]);
+  const { wake, morning } = wakeAndMorning;
   // 자동 판정으로 확정한 기상 — 확정 뒤 60분 안 [아니에요] 카드 (D61 1탭 정정). 위 getWakeInProgress가 읽으면서 확정하므로 그 뒤에 읽음. 덧붙임 카드라 못 읽어도 홈은 그대로
   const autoWake = await getAutoWake().catch(() => null);
   // 다음 알람이 그룹 약속이면 흐름 카드 아래 "같이 준비하는 사람" 줄 — 덧붙임 줄이라 못 읽어도 홈은 그대로
@@ -181,6 +183,7 @@ export default function HomeScreen() {
 
   useParticipantReload(reload); // 준비 시작 · 출발 · 도착 기록이 저장되면 바로 다시 읽음
   // 기상 확인 중 카드가 있는 동안 15초마다 다시 읽음 — 판정은 읽을 때 확정되므로 안 읽으면 상세 화면에 들어가야 카드가 사라짐
+  useReloadOnActive(reload); // 앱이 다시 앞에 올 때 홈 전체를 다시 읽음 (위치로 잡힌 출발 · 도착이 아침 카드 · 점 줄에도 반영)
   useWakeCardRefresh(data?.wake != null && !isMock(), reload); // 가짜 데이터는 시연 버튼으로 넘기므로 안 읽음 (H08과 같은 방침)
 
   if (!data) return (

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createElement, useEffect } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { act, create } from 'react-test-renderer';
 
 import { db, kst } from '@/mocks/data';
@@ -71,8 +72,14 @@ async function render() {
 }
 const kinds = () => current.rows.map((r) => r.kind);
 
+let listener: ((state: AppStateStatus) => void) | null = null;
 beforeEach(() => {
   jest.clearAllMocks();
+  listener = null;
+  jest.spyOn(AppState, 'addEventListener').mockImplementation(((_type: string, fn: (state: AppStateStatus) => void) => {
+    listener = fn;
+    return { remove: () => undefined };
+  }) as unknown as typeof AppState.addEventListener);
   mockList.mockImplementation((since) => jest.requireActual<typeof import('../api')>('../api').listDetections(since));
   mockForget.mockResolvedValue(true);
   mockRestore.mockResolvedValue(true);
@@ -87,6 +94,29 @@ describe('useHomeDetections — 홈 감지 정정 줄', () => {
       ['DEPART', kst(21, 482).getTime()],
       ['ARRIVE', kst(21, 532).getTime()],
     ]);
+    await act(async () => renderer.unmount());
+  });
+
+  it('다시 읽었더니 목록이 달라졌으면 홈에 알림 — 첫 읽기 · 그대로면 알림 없음', async () => {
+    const [depart, arrive] = await jest.requireActual<typeof import('../api')>('../api').listDetections(kst(21, 0));
+    mockList.mockResolvedValueOnce([depart]);
+    const renderer = await render();
+    expect(mockChanged).not.toHaveBeenCalled(); // 처음 읽은 것은 알림 아님
+
+    mockList.mockResolvedValueOnce([depart]);
+    await act(async () => {
+      listener?.('active');
+    });
+    await flush();
+    expect(mockChanged).not.toHaveBeenCalled(); // 같은 목록
+
+    mockList.mockResolvedValueOnce([depart, arrive]); // 위치로 도착이 새로 잡힘
+    await act(async () => {
+      listener?.('active');
+    });
+    await flush();
+    expect(kinds()).toEqual(['DEPART', 'ARRIVE']);
+    expect(mockChanged).toHaveBeenCalledTimes(1);
     await act(async () => renderer.unmount());
   });
 

@@ -144,6 +144,8 @@ export type Intensity = {
   lateCount: number; // 최근 4주 늦잠 지각 횟수
   latePoint: number; // 2회 이상이면 1
   axes: Record<IntensityAxis, { level: Level; manual: boolean }>; // manual = 직접 고름
+  ringing?: Record<IntensityAxis, Level> | null; // 저장된 알람이 폰에서 실제로 울리는 값 (alarms.sound_key · voice_tone · vibration, 빈 칸은 intensity에서) — 카드가 지금 입력으로 다시 계산한 값 대신 보임. 저장된 알람이 없으면 null
+  heavySleeper?: boolean; // 잠귀가 무거움 (자동 강도를 올린 이유로 근거 줄에 보임)
 };
 
 // 알람 설정(H03)에서 직접 고칠 수 있는 값 (D42 C) — 저장 전에는 화면이 초안으로 들고 있음
@@ -334,9 +336,8 @@ export type MorningPlan = {
   prepareAt: Date | null;
   departAt: Date | null;
   arriveAt: Date | null; // 도착 목표
-  travelMinutes: number; // 저장된 예상 이동
-  travelSource: string; // 예상 이동의 출처 글자 (길찾기 · 대략적인 값 · 직접 입력 …)
-  wakeConfirmedAt: Date | null; // 이 기상 알람의 기상 확정 시각 — 없으면 아직 확정 전 (카드는 확정을 기다리지 않음)
+  travelMinutes: number | null; // 저장된 예상 이동 — 비어 있으면 null (0분으로 셈하지 않음: 도착 예정 · 지금 나가면 줄은 숨김)
+  wakeConfirmedAt: Date | null; // 그날(기상일) 기상 확정 시각 — 어느 기상 알람에서 확정했든 같음 — 없으면 아직 확정 전 (카드는 확정을 기다리지 않음)
   prepareStartedAt: Date | null; // 준비 시작 — 루틴 첫 단계 시작, 없으면 준비 알람을 끈 시각 (appointment_participants.prepare_started_at). '준비 중'은 이 기록이 있을 때만 — 그룹 화면과 같은 규칙
   departedAt: Date | null; // 출발 기록 (appointment_participants.departed_at) — 있으면 이미 나선 것
   arrivedAt: Date | null; // 도착 기록 (appointment_participants.arrived_at) — 홈 '이동 중' · '도착했어요' 줄

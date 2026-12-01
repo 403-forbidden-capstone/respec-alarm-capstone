@@ -26,8 +26,7 @@ export type MorningSource = {
   title: string;
   at: Date;
   place: string;
-  travelMinutes: number;
-  travelSource: string;
+  travelMinutes: number | null; // 예상 이동 — 비어 있으면 null
   alarms: readonly AlarmTime[]; // 이 약속의 알람 (꺼진 것 포함)
   prepareStartedAt: Date | null; // 준비 시작 기록 (appointment_participants.prepare_started_at)
   departedAt: Date | null;
@@ -60,7 +59,6 @@ export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | nul
     departAt: when('DEPARTURE'),
     arriveAt: when('ARRIVE'),
     travelMinutes: source.travelMinutes,
-    travelSource: source.travelSource,
     wakeConfirmedAt,
     prepareStartedAt: source.prepareStartedAt,
     departedAt: source.departedAt,
@@ -69,7 +67,7 @@ export function toMorningPlan(source: MorningSource, wakeConfirmedAt: Date | nul
 }
 
 // 출발 한계 시각 — 출발 알람이 있으면 그 시각, 없으면(꺼 둠) 약속 − 이동
-export const departReference = (plan: Pick<MorningPlan, 'at' | 'departAt' | 'travelMinutes'>) => plan.departAt ?? addMinutes(plan.at, -plan.travelMinutes);
+export const departReference = (plan: Pick<MorningPlan, 'at' | 'departAt' | 'travelMinutes'>) => plan.departAt ?? addMinutes(plan.at, -(plan.travelMinutes ?? 0));
 
 // 홈 아침 카드가 보이는 때: 오늘(저녁이 아님) · 기상 알람 시각부터 · 출발 시각 + 30분까지 · 출발 기록이 있으면 숨김
 //   기상 확정(자동 판정 · "일어났어요")을 기다리지 않음 — 원탭을 기다리는 '확인 중' 상태를 만들지 않고 알람이 울린 때부터 바로 보여 줌
@@ -88,7 +86,7 @@ export const TRIP_CARD_AFTER_MINUTES = 60;
 export type TripCardView = {
   stage: 'MOVING' | 'ARRIVED';
   label: string; // 카드 위 라벨 — 이동 중 / 도착했어요
-  title: string; // 오전 9:45 도착 예정 / 오전 9:48 (라벨과 같은 말이 겹치지 않게)
+  title: string | null; // 오전 9:45 도착 예정 / 오전 9:48 (라벨과 같은 말이 겹치지 않게) — 이동 중인데 예상 이동분을 모르면 null(줄 숨김)
   summary: string; // 오전 10:00 팀 주간회의 · 세종대학교
 };
 
@@ -98,7 +96,7 @@ export function tripCardOf(plan: MorningPlan | null, current: Date): TripCardVie
   if (!plan || isEvening(current) || current.getTime() > addMinutes(plan.at, TRIP_CARD_AFTER_MINUTES).getTime()) return null;
   const summary = [`${formatTime(plan.at)} ${plan.title}`, plan.place].filter(Boolean).join(' · ');
   if (plan.arrivedAt) return { stage: 'ARRIVED', label: '도착했어요', title: formatTime(plan.arrivedAt), summary };
-  if (plan.departedAt) return { stage: 'MOVING', label: '이동 중', title: `${formatTime(addMinutes(plan.departedAt, plan.travelMinutes))} 도착 예정`, summary };
+  if (plan.departedAt) return { stage: 'MOVING', label: '이동 중', title: plan.travelMinutes != null ? `${formatTime(addMinutes(plan.departedAt, plan.travelMinutes))} 도착 예정` : null, summary };
   return null;
 }
 
@@ -124,18 +122,18 @@ export function departNowLine(arriveAt: Date, slackMinutes: number): string {
 export type MorningCardView = {
   summary: string; // 오전 10:00 전공 수업 · 세종대학교
   untilDepart: string | null; // 출발까지 1시간 10분 / 지금 출발할 시간이에요 / 출발 시각이 지났어요 / 출발 알람이 꺼져 있으면 null
-  nowLine: string; // 지금 나가면 오전 9:47 도착 · 여유 13분
-  status: DepartStatus;
+  nowLine: string | null; // 지금 나가면 오전 9:47 도착 · 여유 13분 — 예상 이동분을 모르면 null(줄 숨김)
+  status: DepartStatus | null;
 };
 
 // 카드에 그릴 글자. 이동분은 저장된 값, 도착 · 여유는 늘 지금(current) 기준으로 다시 셈
 export function morningCardView(plan: MorningPlan, current: Date): MorningCardView {
-  const now = departNow({ appointmentAt: plan.at, travelMinutes: plan.travelMinutes, now: current });
+  const now = plan.travelMinutes != null ? departNow({ appointmentAt: plan.at, travelMinutes: plan.travelMinutes, now: current }) : null;
   const until = plan.departAt ? minutesBetween(current, plan.departAt) : null;
   return {
     summary: [`${formatTime(plan.at)} ${plan.title}`, plan.place].filter(Boolean).join(' · '),
     untilDepart: until == null ? null : until > 0 ? `출발까지 ${formatDuration(until)}` : until === 0 ? '지금 출발할 시간이에요' : '출발 시각이 지났어요',
-    nowLine: departNowLine(now.arriveAt, now.slackMinutes),
-    status: now.status,
+    nowLine: now ? departNowLine(now.arriveAt, now.slackMinutes) : null,
+    status: now?.status ?? null,
   };
 }

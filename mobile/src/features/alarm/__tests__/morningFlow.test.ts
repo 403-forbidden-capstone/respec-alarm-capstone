@@ -60,7 +60,6 @@ describe('getMorningPlan (가짜 데이터)', () => {
       place: '세종대학교',
       wakeAlarmId: WAKE,
       travelMinutes: 50,
-      travelSource: '길찾기 + 내 실측 3회',
       wakeConfirmedAt: null,
       departedAt: null,
     });
@@ -73,7 +72,7 @@ describe('getMorningPlan (가짜 데이터)', () => {
     db.appointments.find((a) => a.id === 'a1')!.manual = { travelMinutes: 65 };
     const plan = await getMorningPlan();
     expect([plan?.prepareAt, plan?.departAt]).toEqual([null, null]);
-    expect([plan?.travelMinutes, plan?.travelSource]).toEqual([65, '직접 입력']);
+    expect(plan?.travelMinutes).toBe(65);
   });
 
   it('준비 알람을 끄면 준비 시작이 처음 한 번만 기록되고 홈이 다시 읽힘 — 점 줄 준비 → 준비 중', async () => {
@@ -152,7 +151,7 @@ describe('하루 재생: 폰 알림 → 기상 해제 → 기상 확정(H08) →
     expect((await getRing('a1:DEPARTURE'))!.notice).toBe(packages.dep.notice);
   });
 
-  it('정시 기상: 알람 시각부터 카드(확정을 기다리지 않음) → 다시 확인 → 출발하면 사라짐', async () => {
+  it('정시 기상: 알람 시각부터 카드(확정을 기다리지 않음) → 출발하면 사라짐', async () => {
     // 알람 전에는 카드 없음
     expect(await homeCard('7:55')).toBeNull();
     // 8:00 알람 울림 → 해제. 기상 확정 전이어도 홈 인사 아래에 카드 (원탭 확인 줄이기, #240)
