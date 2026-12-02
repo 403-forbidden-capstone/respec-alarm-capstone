@@ -6,16 +6,22 @@ import { colors } from '@/theme';
 const BARS = 16;
 
 // 음성 안내 파형 (.wave) — 막대 16개가 세 박자로 나눠 오르내림
-export function VoiceWave() {
+//   color: 막대 색(기본 = 알람 화면 색) · active: false면 멈춘 채 낮게 (AI가 말하지 않을 때)
+export function VoiceWave({ color = colors.ringWave, active = true }: { color?: string; active?: boolean } = {}) {
   const [phase] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
+    if (!active) {
+      phase.stopAnimation();
+      phase.setValue(0);
+      return;
+    }
     const loop = Animated.loop(
       Animated.timing(phase, { toValue: 1, duration: 1000, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
     );
     loop.start();
     return () => loop.stop();
-  }, [phase]);
+  }, [phase, active]);
 
   return (
     <View style={styles.wave} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -25,7 +31,7 @@ export function VoiceWave() {
           inputRange: [0, 0.5, 1],
           outputRange: shift ? [4 + 12 * shift, 16 - 12 * shift, 4 + 12 * shift] : [4, 16, 4],
         });
-        return <Animated.View key={i} style={[styles.bar, { height }]} />;
+        return <Animated.View key={i} style={[styles.bar, { height, backgroundColor: color }]} />;
       })}
     </View>
   );

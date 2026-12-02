@@ -7,6 +7,7 @@ import type { WakeMargin } from '@shared/calc/prepare.ts';
 
 import type { Importance, IntensityAxis, Level, Place, RingKind, Transport, UserEditLog, WakePhase } from '@/features/alarm/types';
 import type { SuggestionStatus } from '@/features/records/types';
+import { MORNING_ROUTINE_STEPS } from '@/features/routine/fixed';
 import type { PermissionSet } from '@/features/social/types';
 
 // 2025년 5월 day일 한국 시각 minutes분 (600 = 오전 10:00, 음수면 전날)
@@ -198,7 +199,7 @@ export const db = {
     { id: 't2', title: '회의 자료', day: 22, done: false },
     { id: 't3', title: '과제 출력물', day: 23, done: false },
   ],
-  morningRoutine: { id: 'r1', title: '차분한 출근 준비', steps: ['물 마시기', '스트레칭', '샤워', '출발'], done: 0 },
+  morningRoutine: { id: 'r1', title: '차분한 출근 준비', steps: [...MORNING_ROUTINE_STEPS], done: 0 },
   friends: ['sy', 'jh', 'js'],
   requests: ['bj'],
   groups: {

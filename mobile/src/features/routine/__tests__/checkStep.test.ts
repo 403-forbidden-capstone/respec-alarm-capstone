@@ -22,6 +22,10 @@ describe('checkRoutineStep (가짜 데이터)', () => {
     expect(await checkRoutineStep(id, r!.steps.length + 1, 'VOICE')).toBeNull();
   });
 
+  it('아침 루틴은 세 단계 고정 — 물 마시기 · 스트레칭 · 환기하기', async () => {
+    expect((await getTodayRoutine())?.steps).toEqual(['물 마시기', '스트레칭', '환기하기']);
+  });
+
   it('가짜 데이터에서는 음성 토큰을 받지 않음 (대본으로 진행)', async () => {
     await expect(getRoutineLiveToken('r1')).rejects.toThrow('대본');
   });
