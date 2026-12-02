@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Button, Card, LoadError, Loading, Screen, Text, toast, TopBar } from '@/components/ui';
 import { TextLink } from '@/features/alarm/components/TextLink';
+import { VoiceWave } from '@/features/alarm/components/VoiceWave';
 import { checkRoutineStep, getRoutineLiveToken, getTodayRoutine } from '@/features/routine/api';
 import { applyTool, buttonNote, coachLine, currentIndex, markStep, startRun, type RunState } from '@/features/routine/run';
 import type { RoutineProgress } from '@/features/routine/types';
@@ -21,6 +22,7 @@ import { colors } from '@/theme';
 //   토큰은 서버 routine-live-token — 지침 · 오늘 루틴 · 다음 알람 · 도구가 잠김. 단계를 하는 동안 몇 분씩 말이 없어도 끊지 않음(30초 무발화 끔, 10분 상한은 그대로)
 //   [했어] · [건너뛰기] 버튼은 음성이 안 될 때도 같은 일 — 누르면 Live에 앱 글을 넣어 AI가 다음 단계로 넘어감
 //   가짜 데이터: 음성 대신 대본(coachLine)으로 AI가 할 말을 보여 주고 버튼으로 진행
+//   AI 말소리는 알람 화면(H07)처럼 "AI 음성 안내" 칸 + 파형으로 — 말하는 동안만 파형이 움직이고, 듣는 중 · 꺼짐이면 멈춤
 export default function RoutineRunScreen() {
   const { data, error, reload } = useLoad(getTodayRoutine);
   if (data === undefined) {
@@ -88,6 +90,8 @@ function RoutineRun({ routine }: { routine: RoutineProgress }) {
   const index = currentIndex(run);
   const lastAi = [...live.lines].reverse().find((l) => l.who === 'ai')?.text ?? null;
   const line = mock ? coachLine(run) : lastAi;
+  // 파형이 움직이는 때 — 가짜 데이터는 안내가 남아 있는 동안, 실데이터는 AI가 말하는 동안(말하는 중엔 마이크를 끔)
+  const speaking = !run.finished && (mock ? line != null : live.phase === 'live' && live.micMuted);
 
   function press(mark: 'done' | 'skipped') {
     if (index < 0) return;
@@ -118,13 +122,16 @@ function RoutineRun({ routine }: { routine: RoutineProgress }) {
     <Screen
       footer={
         <View style={styles.footer}>
-          {/* 진행 중 말소리 한 줄 — 가짜 데이터는 지금 단계 문장 */}
+          {/* AI 음성 안내 — 알람 화면처럼 말소리 + 파형. 가짜 데이터는 지금 단계 문장 */}
           {line ? (
-            <View style={styles.say} accessibilityLabel={`AI 말소리: ${line}`}>
-              <View style={[styles.sayDot, { backgroundColor: accent }]} />
-              <Text variant="small" tone="ink" style={styles.sayText} numberOfLines={2}>
-                {line}
+            <View style={styles.voice} accessibilityLabel={`AI 음성 안내: ${line}`}>
+              <Text variant="caption" tone="sub">
+                AI 음성 안내
               </Text>
+              <Text variant="body" tone="ink" style={styles.voiceText} numberOfLines={3}>
+                “{line}”
+              </Text>
+              <VoiceWave color={accent} active={speaking} />
             </View>
           ) : null}
           {status ? (
@@ -200,8 +207,7 @@ const styles = StyleSheet.create({
   stepLast: { paddingBottom: 0 },
   actions: { marginTop: 16, gap: 8 },
   footer: { gap: 10 },
-  say: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 28 },
-  sayDot: { width: 8, height: 8, borderRadius: 4 },
-  sayText: { flex: 1 },
+  voice: { backgroundColor: colors.card, borderRadius: 16, paddingVertical: 14, paddingHorizontal: 16, borderWidth: 1, borderColor: colors.line },
+  voiceText: { marginTop: 6 },
   links: { flexDirection: 'row', justifyContent: 'center', gap: 24 },
 });
